@@ -83,9 +83,9 @@ class TestTransferSection(unittest.TestCase):
         flagged = {r["line"] for r in self.rows if r[""] == "!"}
         self.assertEqual(flagged, {"740", "742"})
 
-    def test_suppressed_by_only_small_grid(self):
+    def test_suppressed_by_only_small_block(self):
         self.assertIsNone(naccrank.transfer_section(
-            sample_groups(), pathfn(), default_args(["--only-small-grid"]), "text"))
+            sample_groups(), pathfn(), default_args(["--only-small-block"]), "text"))
 
     def test_empty_input_yields_no_section(self):
         self.assertIsNone(naccrank.transfer_section(
@@ -168,10 +168,16 @@ class TestLaunchSection(unittest.TestCase):
     def test_model_column_records_the_dialect(self):
         self.assertEqual({r["model"] for r in self.rows}, {"openacc", "openmp"})
 
-    def test_small_grid_rows_are_flagged(self):
+    def test_small_block_rows_are_flagged(self):
         flagged = [r for r in self.rows if r[""] == "!"]
         self.assertEqual(len(flagged), 1)
-        self.assertEqual(flagged[0]["grid"], "4")
+        self.assertEqual(flagged[0]["block"], "1")
+
+    def test_a_small_grid_is_not_flagged(self):
+        # grid=4 block=128 is a perfectly good geometry; only the block
+        # dimension says anything about how the parallelism was mapped.
+        row = next(r for r in self.rows if r["grid"] == "4")
+        self.assertEqual(row[""], "")
 
     def test_shared_memory_is_rendered_in_bytes(self):
         row = next(r for r in self.rows if r["grid"] == "57")
@@ -180,6 +186,9 @@ class TestLaunchSection(unittest.TestCase):
     def test_suppressed_by_only_ping_pong(self):
         self.assertIsNone(naccrank.launch_section(
             sample_groups(), pathfn(), default_args(["--only-ping-pong"]), "text"))
+
+    def test_summary_counts_the_added_launch(self):
+        self.assertEqual(len(self.rows), 4)
 
 
 class TestFormatting(unittest.TestCase):
@@ -217,11 +226,11 @@ class TestFormatting(unittest.TestCase):
         with open(SAMPLE_LOG) as fh:
             _, totals = naccrank.aggregate(
                 list(naccrank.iter_records(fh)), naccrank.group_key)
-        out = naccrank.render_summary(totals, 7, "text")
-        self.assertIn("launches:  5", out)
+        out = naccrank.render_summary(totals, 8, "text")
+        self.assertIn("launches:  6", out)
         self.assertIn("uploads:   8", out)
         self.assertIn("downloads: 2", out)
-        self.assertIn("distinct rows: 7", out)
+        self.assertIn("distinct rows: 8", out)
 
 
 if __name__ == "__main__":

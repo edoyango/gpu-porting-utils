@@ -18,7 +18,7 @@ class TestGrouping(unittest.TestCase):
             sample_records(), naccrank.group_key)
 
     def test_totals(self):
-        self.assertEqual(self.totals["launch"], 5)
+        self.assertEqual(self.totals["launch"], 6)
         self.assertEqual(self.totals["upload"], 8)
         self.assertEqual(self.totals["download"], 2)
         self.assertEqual(self.totals["bytes_up"], 4 * 8388608 + 3 * 8 + 16)
@@ -40,7 +40,7 @@ class TestGrouping(unittest.TestCase):
         # Same file/function, different direction -> distinct keys.
         kinds = {a.sample["kind"] for a in self.groups.values()}
         self.assertEqual(kinds, {"launch", "upload", "download"})
-        self.assertEqual(len(self.groups), 7)
+        self.assertEqual(len(self.groups), 8)
 
     def test_line_key_ignores_geometry(self):
         groups, _ = naccrank.aggregate(sample_records(), naccrank.line_key)
@@ -67,16 +67,18 @@ class TestByteAccounting(unittest.TestCase):
         self.assertEqual((agg.min_bytes, agg.max_bytes), (8, 48))
         self.assertEqual(len(agg.variables), 3)
 
-    def test_launch_tracks_smallest_grid(self):
+    def test_launch_tracks_smallest_block(self):
+        # line_key is geometry-independent, so both launches land in one group
+        # and the worst (smallest) block of the two is what is remembered.
         text = "\n".join([
             "launch CUDA kernel file=/a/b.F90 function=f line=1 grid=<<<64,1,1>>> "
             "block=<<<128,1,1>>> shmem=0b",
             "launch CUDA kernel file=/a/b.F90 function=f line=1 grid=<<<64,1,1>>> "
-            "block=<<<128,1,1>>> shmem=0b",
+            "block=<<<8,1,1>>> shmem=0b",
         ])
         groups, _ = naccrank.aggregate(records(text), naccrank.line_key)
         agg = next(iter(groups.values()))
-        self.assertEqual(agg.min_grid, 64)
+        self.assertEqual(agg.min_block, 8)
         self.assertEqual(agg.total_bytes, 0)
 
 
@@ -102,6 +104,36 @@ class TestInsightPredicates(unittest.TestCase):
     def test_pingpong_threshold_is_inclusive(self):
         self.assertTrue(naccrank.is_pingpong(self.make([64, 64]), 64))
         self.assertFalse(naccrank.is_pingpong(self.make([65, 65]), 64))
+
+    def launch(self, blocks):
+        text = "\n".join(
+            f"launch CUDA kernel file=/a/b.F90 function=f line=1 "
+            f"grid=<<<512,1,1>>> block=<<<{b},1,1>>> shmem=0b" for b in blocks)
+        groups, _ = naccrank.aggregate(records(text), naccrank.line_key)
+        return next(iter(groups.values()))
+
+    def test_small_block_flags_an_underfilled_warp(self):
+        self.assertTrue(naccrank.is_small_block(self.launch([1]), 32))
+        self.assertTrue(naccrank.is_small_block(self.launch([31]), 32))
+
+    def test_small_block_threshold_is_exclusive(self):
+        # 32 is exactly one warp, the smallest block that wastes no lanes.
+        self.assertFalse(naccrank.is_small_block(self.launch([32]), 32))
+        self.assertFalse(naccrank.is_small_block(self.launch([128]), 32))
+
+    def test_small_block_uses_the_worst_launch(self):
+        # One bad geometry taints the group even if the rest are fine.
+        self.assertTrue(naccrank.is_small_block(self.launch([128, 1]), 32))
+
+    def test_a_large_grid_does_not_rescue_a_small_block(self):
+        # grid=512 block=1 is the case this insight exists for: plenty of
+        # blocks, one thread each.
+        self.assertTrue(naccrank.is_small_block(self.launch([1]), 32))
+
+    def test_no_block_dimension_is_not_flagged(self):
+        text = "launch CUDA kernel file=/a/b.F90 function=f line=1 grid=57"
+        groups, _ = naccrank.aggregate(records(text), naccrank.line_key)
+        self.assertFalse(naccrank.is_small_block(next(iter(groups.values())), 32))
 
 
 class TestRanking(unittest.TestCase):

@@ -3,6 +3,7 @@ launch CUDA kernel  file=/home/u/MOM6/src/core/MOM_coms.F90 function=increment_b
 launch CUDA kernel file=/home/u/MOM6/src/core/MOM_continuity_PPM.F90 function=zonal_mass_flux line=707 device=0 host-threadid=0 num_teams=63 thread_limit=0 kernelname=nvkernel_mom_continuity_ppm_zonal_mass_flux__F1L707_2_ grid=<<<63,1,1>>> block=<<<128,1,1>>> shmem=0b
 launch CUDA kernel file=/home/u/MOM6/src/core/MOM_continuity_PPM.F90 function=zonal_mass_flux line=707 device=0 host-threadid=0 num_teams=63 thread_limit=0 kernelname=nvkernel_mom_continuity_ppm_zonal_mass_flux__F1L707_2_ grid=<<<63,1,1>>> block=<<<128,1,1>>> shmem=0b
 launch CUDA kernel file=/home/u/MOM6/src/core/MOM_continuity_PPM.F90 function=zonal_mass_flux line=707 device=0 host-threadid=0 num_teams=63 thread_limit=0 kernelname=nvkernel_mom_continuity_ppm_zonal_mass_flux__F1L707_2_ grid=<<<63,1,1>>> block=<<<128,1,1>>> shmem=0b
+launch CUDA kernel  file=/home/u/MOM6/src/core/MOM_coms.F90 function=sum_across_PEs line=812 device=0 threadid=1 num_gangs=512 num_workers=1 vector_length=1 grid=512 block=1 shared memory=0
 upload CUDA data file=/home/u/MOM6/src/core/MOM_continuity_PPM.F90 function=zonal_mass_flux line=700 device=0 host-threadid=0 variable=h(:,:,:) bytes=8388608
 upload CUDA data file=/home/u/MOM6/src/core/MOM_continuity_PPM.F90 function=zonal_mass_flux line=700 device=0 host-threadid=0 variable=h(:,:,:) bytes=8388608
 upload CUDA data file=/home/u/MOM6/src/core/MOM_continuity_PPM.F90 function=zonal_mass_flux line=700 device=0 host-threadid=0 variable=h(:,:,:) bytes=8388608

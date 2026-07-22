@@ -272,22 +272,38 @@ class TestInsightFilters(unittest.TestCase):
         _, rows = parse_table(sections(out)["TRANSFERS"])
         self.assertEqual([r["line"] for r in rows], ["740"])
 
-    def test_only_small_grid_keeps_only_flagged_rows(self):
-        out, _, _ = run_cli([LOG, "--no-summary", "--only-small-grid"])
+    def test_only_small_block_keeps_only_flagged_rows(self):
+        out, _, _ = run_cli([LOG, "--no-summary", "--only-small-block"])
         _, rows = parse_table(sections(out)["LAUNCHES"])
-        self.assertEqual([r["grid"] for r in rows], ["4"])
+        self.assertEqual([r["block"] for r in rows], ["1"])
         self.assertNotIn("TRANSFERS", out)
 
-    def test_limit_does_not_hide_qualifying_small_grid_rows(self):
-        # Hottest launch (line 707, grid 63, 3 hits) is not small-grid.
-        out, _, _ = run_cli([LOG, "--no-summary", "--only-small-grid", "-n", "1"])
+    def test_limit_does_not_hide_qualifying_small_block_rows(self):
+        # Hottest launch (line 707, block 128, 3 hits) has a fine block.
+        out, _, _ = run_cli([LOG, "--no-summary", "--only-small-block", "-n", "1"])
         _, rows = parse_table(sections(out)["LAUNCHES"])
-        self.assertEqual([r["grid"] for r in rows], ["4"])
+        self.assertEqual([r["block"] for r in rows], ["1"])
+
+    def test_a_large_grid_is_never_flagged_on_its_own(self):
+        # The grid=512 block=1 row is flagged for its block; grid=4 block=128
+        # is not flagged at all. No threshold applies to the grid column.
+        out, _, _ = run_cli([LOG, "--no-summary"])
+        _, rows = parse_table(sections(out)["LAUNCHES"])
+        by_grid = {r["grid"]: r[""] for r in rows}
+        self.assertEqual(by_grid["512"], "!")
+        self.assertEqual(by_grid["4"], "")
+        self.assertEqual(by_grid["57"], "")
 
     def test_thresholds_are_configurable(self):
-        out, _, _ = run_cli([LOG, "--no-summary", "--small-grid", "1"])
+        # Nothing has a block below 1, so a threshold of 1 flags nothing.
+        out, _, _ = run_cli([LOG, "--no-summary", "--small-block", "1"])
         _, rows = parse_table(sections(out)["LAUNCHES"])
-        self.assertEqual([r[""] for r in rows], ["", "", ""])
+        self.assertEqual([r[""] for r in rows], ["", "", "", ""])
+
+    def test_raising_the_threshold_flags_more(self):
+        out, _, _ = run_cli([LOG, "--no-summary", "--small-block", "256"])
+        _, rows = parse_table(sections(out)["LAUNCHES"])
+        self.assertEqual([r[""] for r in rows], ["!", "!", "!", "!"])
 
 
 class TestShortOptions(unittest.TestCase):
@@ -308,9 +324,9 @@ class TestShortOptions(unittest.TestCase):
         (["-l", "742"], ["--line", "742"]),
         (["-m", "3"], ["--min-hits", "3"]),
         (["-n", "2"], ["--limit", "2"]),
-        (["-G", "16"], ["--small-grid", "16"]),
+        (["-G", "16"], ["--small-block", "16"]),
         (["-B", "128"], ["--tiny-bytes", "128"]),
-        (["-g"], ["--only-small-grid"]),
+        (["-g"], ["--only-small-block"]),
         (["-P"], ["--only-ping-pong"]),
         (["-v", "2"], ["--max-vars", "2"]),
         (["-o", "md"], ["--format", "md"]),
@@ -346,7 +362,7 @@ class TestShortOptions(unittest.TestCase):
 
     def test_short_flags_can_be_bundled(self):
         bundled, _, _ = run_cli([LOG, "-qg"])
-        spelled, _, _ = run_cli([LOG, "--no-summary", "--only-small-grid"])
+        spelled, _, _ = run_cli([LOG, "--no-summary", "--only-small-block"])
         self.assertEqual(bundled, spelled)
 
 

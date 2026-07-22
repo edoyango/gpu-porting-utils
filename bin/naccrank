@@ -162,7 +162,7 @@ class Agg:
     """Aggregate over one grouping key."""
 
     __slots__ = ("hits", "total_bytes", "min_bytes", "max_bytes", "variables",
-                 "sample", "min_grid")
+                 "sample", "min_block")
 
     def __init__(self, sample):
         self.hits = 0
@@ -171,14 +171,14 @@ class Agg:
         self.max_bytes = None
         self.variables = set()
         self.sample = sample      # a representative record for display fields
-        self.min_grid = None      # smallest first-dim grid seen (launches)
+        self.min_block = None     # smallest first-dim block seen (launches)
 
     def add(self, rec):
         self.hits += 1
         if rec["kind"] == "launch":
-            g = first_dim(rec.get("grid", "") or "")
-            if g is not None:
-                self.min_grid = g if self.min_grid is None else min(self.min_grid, g)
+            b = first_dim(rec.get("block", "") or "")
+            if b is not None:
+                self.min_block = b if self.min_block is None else min(self.min_block, b)
         else:
             b = rec.get("bytes", 0)
             self.total_bytes += b
@@ -325,6 +325,18 @@ def sort_and_limit(items, limit):
     return ordered
 
 
+def is_small_block(a, small_block):
+    """Is this launch's thread block too small to fill a warp?
+
+    A small block means the parallelism was mapped the wrong way round -- the
+    work went into gangs/teams instead of vector lanes. grid=512 block=1 runs
+    512 blocks of one thread each and wastes 31/32 of every warp it issues;
+    grid=4 block=128 is fine by comparison, which is why the grid dimension is
+    not flagged at all.
+    """
+    return a.min_block is not None and a.min_block < small_block
+
+
 def launch_section(groups, pathfn, args, fmt):
     if args.only_ping_pong:
         return None
@@ -332,15 +344,13 @@ def launch_section(groups, pathfn, args, fmt):
     for k, a in groups.items():
         if a.sample["kind"] != "launch":
             continue
-        if args.only_small_grid and not (a.min_grid is not None
-                                         and a.min_grid <= args.small_grid):
+        if args.only_small_block and not is_small_block(a, args.small_block):
             continue
         items.append((k, a))
     rows = []
     for _, a in sort_and_limit(items, args.limit):
         s = a.sample
-        small = a.min_grid is not None and a.min_grid <= args.small_grid
-        flag = "!" if small else ""
+        flag = "!" if is_small_block(a, args.small_block) else ""
         shmem = "-" if s["shmem"] is None else human_bytes(s["shmem"])
         rows.append([
             flag,
@@ -385,7 +395,7 @@ def fmt_variables(variables, limit):
 
 def transfer_section(groups, pathfn, args, fmt):
     """Uploads and downloads in one ranked table, distinguished by direction."""
-    if args.only_small_grid:
+    if args.only_small_block:
         return None
     items = []
     for k, a in groups.items():
@@ -601,11 +611,13 @@ def build_parser():
     f.add_argument("-n", "--limit", type=int, help="keep only the N hottest rows")
 
     i = p.add_argument_group("insights")
-    i.add_argument("-G", "--small-grid", type=int, default=8,
-                   help="flag launches with first grid dim <= this (default 8)")
+    # Strictly less-than, unlike --tiny-bytes: 32 is one full warp, which is the
+    # smallest block that is not wasting lanes, so it must not be flagged.
+    i.add_argument("-G", "--small-block", type=int, default=32,
+                   help="flag launches with first block dim < this (default 32)")
     i.add_argument("-B", "--tiny-bytes", type=int, default=64,
                    help="flag transfers with per-call bytes <= this (default 64)")
-    i.add_argument("-g", "--only-small-grid", action="store_true")
+    i.add_argument("-g", "--only-small-block", action="store_true")
     i.add_argument("-P", "--only-ping-pong", action="store_true")
 
     p.add_argument("-v", "--max-vars", type=int, default=4, metavar="N",
