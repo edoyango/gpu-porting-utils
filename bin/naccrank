@@ -487,50 +487,45 @@ def run_diff(before_groups, after_groups, pathfn, args, fmt):
 # ---------------------------------------------------------------------------
 
 
-def build_matcher(pattern):
-    """Predicate for one regex filter, or None if the filter is unset.
+def build_filter(includes, excludes):
+    """Predicate for one field's filters, or None if none were given.
 
-    A leading '!' inverts the match: -f '!MOM_coms' keeps everything that is
-    *not* MOM_coms. Write a literal leading '!' as '[!]', which the regex engine
-    already handles -- no escaping rule of our own.
+    Both flags are repeatable and everything is ANDed: a value must match every
+    include pattern and no exclude pattern. AND is the only useful reading of a
+    repeat, since OR is already writable inside a single pattern as 'a|b'.
 
-    Records missing the field are treated as non-matching, so they fail a
-    positive filter and pass a negative one. That asymmetry is deliberate: a
-    transfer with no file= is not the file you asked for, and it is also not the
-    file you asked to hide.
+    Records missing the field are treated as non-matching, so they fail an
+    include and pass an exclude. That asymmetry is deliberate: a transfer with
+    no file= is not the file you asked for, and it is also not the file you
+    asked to hide.
+
+    Patterns are compiled once per run rather than leaning on re's internal
+    cache, since this predicate runs per record over logs of a few million
+    lines.
     """
-    if not pattern:
+    inc = [re.compile(p) for p in includes or () if p]
+    exc = [re.compile(p) for p in excludes or () if p]
+    if not inc and not exc:
         return None
-    negate = pattern.startswith("!")
-    rx = re.compile(pattern[1:] if negate else pattern)
-    if negate:
-        return lambda value: not (value and rx.search(value))
-    return lambda value: bool(value and rx.search(value))
 
+    def match(value):
+        for rx in inc:
+            if not (value and rx.search(value)):
+                return False
+        for rx in exc:
+            if value and rx.search(value):
+                return False
+        return True
 
-def build_matchers(patterns):
-    """Predicate ANDing every occurrence of one repeatable filter flag.
-
-    The flags take action='append', so -V '!attach' -V l is both conditions at
-    once rather than the last one silently winning. AND is the only useful
-    reading: OR is already available inside a single pattern as 'a|b', whereas
-    "not this, but yes that" cannot be written as one regex without lookahead --
-    which is the whole reason '!' exists.
-    """
-    built = [m for m in map(build_matcher, patterns or ()) if m is not None]
-    if not built:
-        return None
-    if len(built) == 1:
-        return built[0]
-    return lambda value: all(m(value) for m in built)
+    return match
 
 
 def collect_records(path, args):
     # Compiled once here rather than leaning on re's internal cache: this runs
     # per record over a multi-million-line log.
-    want_file = build_matchers(args.file)
-    want_func = build_matchers(args.func)
-    want_var = build_matchers(args.variable)
+    want_file = build_filter(args.file, args.exclude_file)
+    want_func = build_filter(args.func, args.exclude_func)
+    want_var = build_filter(args.variable, args.exclude_variable)
     fh = sys.stdin if path is None else open(path, "r", errors="replace")
     try:
         recs = []
@@ -590,12 +585,17 @@ def build_parser():
     # append, not store: repeating one of these ANDs the patterns instead of
     # silently discarding all but the last.
     f.add_argument("-f", "--file", metavar="REGEX", action="append",
-                   help="regex on file path; leading ! excludes; repeatable")
+                   help="regex on file path (repeatable)")
+    f.add_argument("-x", "--exclude-file", metavar="REGEX", action="append",
+                   help="drop records whose file path matches (repeatable)")
     f.add_argument("-F", "--func", metavar="REGEX", action="append",
-                   help="regex on function name; leading ! excludes; repeatable")
+                   help="regex on function name (repeatable)")
+    f.add_argument("-X", "--exclude-func", metavar="REGEX", action="append",
+                   help="drop records whose function matches (repeatable)")
     f.add_argument("-V", "--variable", metavar="REGEX", action="append",
-                   help="regex on variable name, transfers only; "
-                        "leading ! excludes; repeatable")
+                   help="regex on variable name, transfers only (repeatable)")
+    f.add_argument("-Y", "--exclude-variable", metavar="REGEX", action="append",
+                   help="drop records whose variable matches (repeatable)")
     f.add_argument("-l", "--line", help="line number N or range A-B")
     f.add_argument("-m", "--min-hits", type=int, default=0)
     f.add_argument("-n", "--limit", type=int, help="keep only the N hottest rows")

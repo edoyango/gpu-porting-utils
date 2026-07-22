@@ -107,55 +107,79 @@ class TestFilters(unittest.TestCase):
                                            "--file", "MOM_coms"])},
             {"740", "742"})
 
-    def test_negated_file_excludes(self):
-        self.assertTrue(all("MOM_coms" not in r["file"]
-                            for r in self.rows(["--file", "!MOM_coms"])))
 
-    def test_negated_func_excludes(self):
-        # '?' is the location-less descriptor, which negation keeps.
-        rows = self.rows(["--func", "!increment"])
+class TestExcludeFilters(unittest.TestCase):
+    """--exclude-* drops records the matching --* flag would have kept."""
+
+    def rows(self, argv, section="TRANSFERS"):
+        out, _, _ = run_cli([LOG, "--no-summary"] + argv)
+        blocks = sections(out)
+        return parse_table(blocks[section])[1] if section in blocks else []
+
+    def test_exclude_file(self):
+        self.assertTrue(all("MOM_coms" not in r["file"]
+                            for r in self.rows(["--exclude-file", "MOM_coms"])))
+
+    def test_exclude_func(self):
+        # '?' is the location-less descriptor, which an exclude keeps.
+        rows = self.rows(["--exclude-func", "increment"])
         self.assertEqual({r["function"] for r in rows}, {"zonal_mass_flux", "?"})
 
-    def test_negated_variable_excludes(self):
-        rows = self.rows(["--variable", "!block_sum"])
+    def test_exclude_variable(self):
+        rows = self.rows(["--exclude-variable", "block_sum"])
         self.assertTrue(all("block_sum" not in r["variables"] for r in rows))
         # 742 survives on its other variable, block_max_pos; 700 moves h(:,:,:);
         # '?' has no variable= at all.
         self.assertEqual({r["line"] for r in rows}, {"?", "700", "742"})
 
-    def test_negation_is_the_complement_of_the_plain_filter(self):
+    def test_exclude_is_the_complement_of_the_include(self):
         every = {(r["file"], r["line"], r["dir"]) for r in self.rows([])}
         kept = {(r["file"], r["line"], r["dir"])
                 for r in self.rows(["--func", "increment"])}
         dropped = {(r["file"], r["line"], r["dir"])
-                   for r in self.rows(["--func", "!increment"])}
+                   for r in self.rows(["--exclude-func", "increment"])}
         self.assertEqual(kept | dropped, every)
         self.assertEqual(kept & dropped, set())
 
-    def test_negation_keeps_records_missing_the_field(self):
+    def test_exclude_keeps_records_missing_the_field(self):
         # The location-less module descriptor is not the file you named, so it
         # is also not the file you asked to hide.
-        rows = self.rows(["--file", "!MOM_coms"])
+        rows = self.rows(["--exclude-file", "MOM_coms"])
         self.assertIn("?", {r["file"] for r in rows})
 
-    def test_negated_variable_keeps_launches(self):
-        # Launches carry no variable=, so !x cannot exclude them.
-        out, _, _ = run_cli([LOG, "--no-summary", "--variable", "!block_sum"])
+    def test_exclude_variable_keeps_launches(self):
+        # Launches carry no variable=, so no exclude can drop them.
+        out, _, _ = run_cli([LOG, "--no-summary", "--exclude-variable", "block_sum"])
         self.assertIn("LAUNCHES", out)
 
-    def test_bang_is_only_special_in_the_leading_position(self):
-        # A '!' anywhere else is an ordinary regex literal, not a negation.
-        self.assertTrue(naccrank.build_matcher("a!b")("xa!by"))
-        self.assertFalse(naccrank.build_matcher("a!b")("ab"))
+    def test_include_and_exclude_on_one_field_are_anded(self):
+        # The motivating case: drop block_sum, keep what is left matching 'l'.
+        rows = self.rows(["-t", "transfers",
+                          "--exclude-variable", "block_sum", "--variable", "l"])
+        self.assertEqual({r["variables"] for r in rows}, {"block_max_pos"})
 
-    def test_literal_leading_bang_via_a_character_class(self):
-        match = naccrank.build_matcher("[!]x")
-        self.assertTrue(match("!x"))
-        self.assertFalse(match("x"))
+    def test_exclude_beats_include_on_an_overlap(self):
+        # block_sum matches the include too; the exclude still wins.
+        self.assertEqual(
+            self.rows(["--variable", "block", "--exclude-variable", "block"]), [])
 
-    def test_unset_filter_builds_no_matcher(self):
-        self.assertIsNone(naccrank.build_matcher(None))
-        self.assertIsNone(naccrank.build_matcher(""))
+    def test_bang_is_now_an_ordinary_regex_literal(self):
+        # The old leading-'!' negation is gone: it matches a literal '!' again.
+        match = naccrank.build_filter(["!x"], None)
+        self.assertTrue(match("a!x"))
+        self.assertFalse(match("ax"))
+
+    def test_unset_filters_build_nothing(self):
+        self.assertIsNone(naccrank.build_filter(None, None))
+        self.assertIsNone(naccrank.build_filter([], []))
+
+    def test_build_filter_semantics(self):
+        match = naccrank.build_filter(["l"], ["attach"])
+        self.assertTrue(match("block"))
+        self.assertFalse(match("attach_l"))  # hits the exclude
+        self.assertFalse(match("box"))       # misses the include
+        self.assertFalse(match(None))        # missing field fails an include
+        self.assertTrue(naccrank.build_filter(None, ["attach"])(None))
 
 
 class TestStackedFilters(unittest.TestCase):
@@ -166,51 +190,48 @@ class TestStackedFilters(unittest.TestCase):
         blocks = sections(out)
         return parse_table(blocks[section])[1] if section in blocks else []
 
-    def test_exclude_then_include(self):
-        # The motivating case: drop block_sum, keep anything with an 'l'.
-        rows = self.rows(["-t", "transfers", "-V", "!block_sum", "-V", "l"])
-        self.assertEqual({r["variables"] for r in rows}, {"block_max_pos"})
-
     def test_a_later_pattern_does_not_replace_an_earlier_one(self):
-        # With action='store' the second -V would win and block_sum would
+        # With action='store' the second -V would win and block_max_pos would
         # come back; this is the regression that motivated the change.
-        rows = self.rows(["-t", "transfers", "-V", "!block_sum", "-V", "l"])
-        self.assertTrue(all("block_sum" not in r["variables"] for r in rows))
+        rows = self.rows(["-t", "transfers", "-V", "block_sum", "-V", "sum"])
+        self.assertTrue(all("block_max_pos" not in r["variables"] for r in rows))
 
     def test_order_does_not_matter(self):
-        a, _, _ = run_cli([LOG, "-q", "-V", "!block_sum", "-V", "l"])
-        b, _, _ = run_cli([LOG, "-q", "-V", "l", "-V", "!block_sum"])
+        a, _, _ = run_cli([LOG, "-q", "-Y", "block_sum", "-V", "l"])
+        b, _, _ = run_cli([LOG, "-q", "-V", "l", "-Y", "block_sum"])
         self.assertEqual(a, b)
 
-    def test_two_positives_must_both_match(self):
+    def test_two_includes_must_both_match(self):
         self.assertEqual(self.rows(["-f", "MOM_coms", "-f", "PPM"]), [])
         self.assertTrue(self.rows(["-f", "MOM", "-f", "coms"]))
 
-    def test_two_negatives_must_both_miss(self):
-        rows = self.rows(["-F", "!increment", "-F", "!zonal"])
+    def test_two_excludes_must_both_miss(self):
+        rows = self.rows(["-X", "increment", "-X", "zonal"])
         self.assertEqual({r["function"] for r in rows}, {"?"})
 
-    def test_stacking_works_on_every_regex_flag(self):
-        for flag in ("-f", "-F", "-V"):
-            with self.subTest(flag=flag):
-                # A pattern matching everything, ANDed with its own negation,
-                # can never keep a row whatever field it reads.
-                self.assertEqual(self.rows(["-t", "transfers", flag, ".", flag, "!."]), [])
+    def test_stacking_works_on_every_field(self):
+        for keep, drop in (("-f", "-x"), ("-F", "-X"), ("-V", "-Y")):
+            with self.subTest(field=keep):
+                # A pattern matching everything, ANDed with the same pattern as
+                # an exclude, can never keep a row whatever field it reads.
+                self.assertEqual(
+                    self.rows(["-t", "transfers", keep, ".", drop, "."]), [])
 
     def test_single_use_is_unchanged_by_appending(self):
         one, _, _ = run_cli([LOG, "-q", "-f", "MOM_coms"])
         self.assertIn("MOM_coms", one)
         self.assertNotIn("MOM_continuity", one)
 
-    def test_build_matchers_ands_the_patterns(self):
-        match = naccrank.build_matchers(["!attach", "l"])
-        self.assertTrue(match("block"))
-        self.assertFalse(match("attach_l"))   # fails the negation
-        self.assertFalse(match("box"))        # fails the positive
+    def test_build_filter_ands_repeated_includes(self):
+        match = naccrank.build_filter(["a", "b"], None)
+        self.assertTrue(match("ab"))
+        self.assertFalse(match("a"))
 
-    def test_build_matchers_with_nothing_set(self):
-        self.assertIsNone(naccrank.build_matchers(None))
-        self.assertIsNone(naccrank.build_matchers([]))
+    def test_build_filter_ands_repeated_excludes(self):
+        match = naccrank.build_filter(None, ["a", "b"])
+        self.assertTrue(match("c"))
+        self.assertFalse(match("a"))
+        self.assertFalse(match("b"))
 
     def test_line_exact_and_range(self):
         self.assertEqual([r["line"] for r in self.rows(["--line", "742"])], ["742"])
@@ -279,8 +300,11 @@ class TestShortOptions(unittest.TestCase):
         (["-r", "/home/u"], ["--root", "/home/u"]),
         (["-t", "transfers"], ["--type", "transfers"]),
         (["-f", "MOM_coms"], ["--file", "MOM_coms"]),
+        (["-x", "MOM_coms"], ["--exclude-file", "MOM_coms"]),
         (["-F", "zonal"], ["--func", "zonal"]),
+        (["-X", "zonal"], ["--exclude-func", "zonal"]),
         (["-V", "block_sum"], ["--variable", "block_sum"]),
+        (["-Y", "block_sum"], ["--exclude-variable", "block_sum"]),
         (["-l", "742"], ["--line", "742"]),
         (["-m", "3"], ["--min-hits", "3"]),
         (["-n", "2"], ["--limit", "2"]),
