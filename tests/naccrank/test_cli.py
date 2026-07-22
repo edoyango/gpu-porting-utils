@@ -47,15 +47,26 @@ class TestFilters(unittest.TestCase):
             return []
         return parse_table(blocks[section])[1]
 
-    def test_type_narrows_transfers_to_one_direction(self):
-        self.assertEqual({r["dir"] for r in self.rows(["--type", "download"])},
-                         {"from"})
-        self.assertEqual({r["dir"] for r in self.rows(["--type", "upload"])},
-                         {"to"})
+    def test_type_transfers_keeps_both_directions(self):
+        # Uploads and downloads are one section, so --type selects them as one.
+        self.assertEqual({r["dir"] for r in self.rows(["--type", "transfers"])},
+                         {"to", "from"})
+
+    def test_type_transfers_leaves_no_launch_section(self):
+        out, _, _ = run_cli([LOG, "--no-summary", "--type", "transfers"])
+        self.assertNotIn("LAUNCHES", out)
 
     def test_type_launch_leaves_no_transfer_section(self):
         out, _, _ = run_cli([LOG, "--no-summary", "--type", "launch"])
         self.assertNotIn("TRANSFERS", out)
+
+    def test_raw_verbs_are_no_longer_accepted(self):
+        for verb in ("upload", "download"):
+            with self.subTest(verb=verb), self.assertRaises(SystemExit):
+                run_cli([LOG, "--type", verb])
+
+    def test_type_choices(self):
+        self.assertEqual(set(naccrank.TYPE_KINDS), {"launch", "transfers"})
 
     def test_func_regex(self):
         rows = self.rows(["--func", "zonal_mass_flux"])
@@ -131,7 +142,7 @@ class TestShortOptions(unittest.TestCase):
         (["-p"], ["--full-path"]),
         (["-b"], ["--basename"]),
         (["-r", "/home/u"], ["--root", "/home/u"]),
-        (["-t", "upload"], ["--type", "upload"]),
+        (["-t", "transfers"], ["--type", "transfers"]),
         (["-f", "MOM_coms"], ["--file", "MOM_coms"]),
         (["-F", "zonal"], ["--func", "zonal"]),
         (["-l", "742"], ["--line", "742"]),
@@ -168,9 +179,9 @@ class TestShortOptions(unittest.TestCase):
         self.assertEqual(len(shorts), len(set(shorts)))
 
     def test_short_forms_work_end_to_end(self):
-        long_out, _, _ = run_cli([LOG, "--no-summary", "--type", "download",
+        long_out, _, _ = run_cli([LOG, "--no-summary", "--type", "transfers",
                                   "--max-vars", "1"])
-        short_out, _, _ = run_cli([LOG, "-q", "-t", "download", "-v", "1"])
+        short_out, _, _ = run_cli([LOG, "-q", "-t", "transfers", "-v", "1"])
         self.assertEqual(short_out, long_out)
 
     def test_short_flags_can_be_bundled(self):

@@ -29,6 +29,10 @@ from collections import defaultdict
 VERBS = ("launch", "upload", "download")
 KIND = {"launch": "launch", "upload": "upload", "download": "download"}
 
+# --type selects a section, not a raw verb: uploads and downloads are reported
+# in one table, so they are selected together as "transfers".
+TYPE_KINDS = {"launch": {"launch"}, "transfers": {"upload", "download"}}
+
 # ---------------------------------------------------------------------------
 # Parsing
 # ---------------------------------------------------------------------------
@@ -457,7 +461,7 @@ def collect_records(path, args):
     try:
         recs = []
         for rec in iter_records(fh, strict=args.strict):
-            if args.type and rec["kind"] != args.type:
+            if args.type and rec["kind"] not in TYPE_KINDS[args.type]:
                 continue
             if args.file and not (rec["file"] and re.search(args.file, rec["file"])):
                 continue
@@ -503,7 +507,8 @@ def build_parser():
     p.set_defaults(pathmode="rel")
 
     f = p.add_argument_group("filters")
-    f.add_argument("-t", "--type", choices=("launch", "upload", "download"))
+    f.add_argument("-t", "--type", choices=tuple(TYPE_KINDS),
+                   help="restrict to one section: launch or transfers")
     f.add_argument("-f", "--file", help="regex on file path")
     f.add_argument("-F", "--func", help="regex on function name")
     f.add_argument("-l", "--line", help="line number N or range A-B")
