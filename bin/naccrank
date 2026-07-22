@@ -26,7 +26,6 @@ import re
 import sys
 from collections import defaultdict
 
-VERBS = ("launch", "upload", "download")
 KIND = {"launch": "launch", "upload": "upload", "download": "download"}
 
 # --type selects a section, not a raw verb: uploads and downloads are reported
@@ -47,6 +46,10 @@ def norm_dim(value):
     '<<<8,2,1>>>'  -> '8,2,1'
     '57'           -> '57'
     """
+    # Plain integers are the common case (OpenACC, and every non-triple value);
+    # the substring test is far cheaper than running the regex to find nothing.
+    if "<<<" not in value:
+        return value.strip()
     m = _TRIPLE.search(value)
     if m:
         x, y, z = m.group(1), m.group(2), m.group(3)
@@ -56,66 +59,86 @@ def norm_dim(value):
     return value.strip()
 
 
+def digit_prefix(value):
+    """Leading run of digits in `value` as an int, or None if it has none."""
+    i = 0
+    for ch in value:
+        if not ch.isdigit():
+            break
+        i += 1
+    return int(value[:i]) if i else None
+
+
 def first_dim(dim_str):
     """Leading integer of a normalized grid string, or None."""
-    m = re.match(r"(\d+)", dim_str)
-    return int(m.group(1)) if m else None
+    return digit_prefix(dim_str)
 
 
 def norm_bytes(value):
     """'2048' or '0b' or '4KB' -> integer bytes (best effort, prefix number)."""
-    m = re.match(r"(\d+)", value.strip())
-    return int(m.group(1)) if m else 0
+    n = digit_prefix(value.strip())
+    return 0 if n is None else n
+
+
+def field(line, key):
+    """Value of the `key` token in a notify line, or None if it is absent.
+
+    `key` must carry its own leading space (' file=') so that it can only match
+    at a token boundary -- the verb always occupies position 0, so every real
+    token is space-prefixed. The value runs to the next space.
+    """
+    i = line.find(key)
+    if i < 0:
+        return None
+    i += len(key)
+    j = line.find(" ", i)
+    return line[i:] if j < 0 else line[i:j]
 
 
 def parse_line(line):
-    """Return a dict for a recognized notify line, else None."""
+    """Return a dict for a recognized notify line, else None.
+
+    Fields are pulled out by anchored search rather than by tokenizing the whole
+    line into a k=v dict: a notify line carries around a dozen tokens and at most
+    eight are ever read, and the discarded work dominated the runtime on a large
+    log. Tokens are assumed to be single-space separated, which is what the
+    compilers emit.
+    """
     stripped = line.strip()
-    verb = None
-    for v in VERBS:
-        if stripped.startswith(v + " CUDA "):
-            verb = v
-            break
-    if verb is None:
+    verb, sep, _ = stripped.partition(" CUDA ")
+    if not sep or verb not in KIND:
         return None
-
-    # Join the space-bearing "shared memory=" key before whitespace tokenizing.
-    rest = stripped.replace("shared memory=", "shared_memory=")
-    tokens = rest.split()
-
-    kv = {}
-    for tok in tokens:
-        if "=" in tok:
-            key, _, val = tok.partition("=")
-            kv[key] = val
 
     rec = {
         "kind": KIND[verb],
-        "file": kv.get("file"),
-        "function": kv.get("function"),
-        "line": kv.get("line"),
+        "file": field(stripped, " file="),
+        "function": field(stripped, " function="),
+        "line": field(stripped, " line="),
     }
 
     if verb == "launch":
-        is_omp = (
-            "num_teams" in kv
-            or "kernelname" in kv
-            or "shmem" in kv
-            or "<<<" in kv.get("grid", "")
-        )
-        rec["model"] = "openmp" if is_omp else "openacc"
-        rec["grid"] = norm_dim(kv.get("grid", "")) if "grid" in kv else ""
-        rec["block"] = norm_dim(kv.get("block", "")) if "block" in kv else ""
-        if "shmem" in kv:
-            rec["shmem"] = norm_bytes(kv["shmem"])
-        elif "shared_memory" in kv:
-            rec["shmem"] = norm_bytes(kv["shared_memory"])
-        else:
-            rec["shmem"] = None
-        rec["kernelname"] = kv.get("kernelname")
+        grid = field(stripped, " grid=")
+        block = field(stripped, " block=")
+        kernelname = field(stripped, " kernelname=")
+        shmem = field(stripped, " shmem=")
+        rec["model"] = "openmp" if (
+            shmem is not None
+            or kernelname is not None
+            or " num_teams=" in stripped
+            or (grid is not None and "<<<" in grid)
+        ) else "openacc"
+        rec["grid"] = norm_dim(grid) if grid is not None else ""
+        rec["block"] = norm_dim(block) if block is not None else ""
+        if shmem is None:
+            # The OpenACC key is literally 'shared memory=' -- a space inside
+            # the key, which is why the anchored search is done on the raw line.
+            shmem = field(stripped, " shared memory=")
+        rec["shmem"] = norm_bytes(shmem) if shmem is not None else None
+        rec["kernelname"] = kernelname
     else:  # upload / download
-        rec["variable"] = kv.get("variable")
-        rec["bytes"] = norm_bytes(kv["bytes"]) if "bytes" in kv else 0
+        rec["variable"] = field(stripped, " variable=")
+        nbytes = field(stripped, " bytes=")
+        rec["bytes"] = norm_bytes(nbytes) if nbytes is not None else 0
 
     return rec
 

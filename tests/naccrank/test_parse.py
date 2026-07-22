@@ -136,6 +136,44 @@ class TestScalarHelpers(unittest.TestCase):
         self.assertEqual(naccrank.norm_bytes(" 4096b "), 4096)
         self.assertEqual(naccrank.norm_bytes("none"), 0)
 
+    def test_digit_prefix(self):
+        self.assertEqual(naccrank.digit_prefix("128abc"), 128)
+        self.assertEqual(naccrank.digit_prefix("0"), 0)
+        self.assertIsNone(naccrank.digit_prefix(""))
+        self.assertIsNone(naccrank.digit_prefix("b128"))
+
+
+class TestFieldExtraction(unittest.TestCase):
+    """`field` reads k=v tokens by anchored search rather than tokenizing."""
+
+    LINE = ("launch CUDA kernel file=/a/b.F90 function=f line=707 "
+            "num_teams=63 grid=<<<63,1,1>>> shmem=0b")
+
+    def test_reads_a_value(self):
+        self.assertEqual(naccrank.field(self.LINE, " line="), "707")
+        self.assertEqual(naccrank.field(self.LINE, " file="), "/a/b.F90")
+
+    def test_absent_key_is_none_not_empty(self):
+        # None and "" mean different things upstream: absent vs present-but-empty
+        self.assertIsNone(naccrank.field(self.LINE, " variable="))
+        self.assertEqual(naccrank.field("upload CUDA data  variable= x", " variable="),
+                         "")
+
+    def test_last_token_runs_to_end_of_line(self):
+        self.assertEqual(naccrank.field(self.LINE, " shmem="), "0b")
+
+    def test_key_only_matches_at_a_token_boundary(self):
+        # 'line=' must not be found inside 'vector_length=' or a variable name,
+        # which is what the leading space in the key guards against.
+        line = ("upload CUDA data  file=/a/b.F90 function=f "
+                "variable=my_line=thing bytes=8")
+        self.assertIsNone(naccrank.field(line, " line="))
+
+    def test_shared_memory_key_contains_a_space(self):
+        acc = ("launch CUDA kernel  file=/a/b.F90 line=721 grid=57 block=128 "
+               "shared memory=2048")
+        self.assertEqual(naccrank.field(acc, " shared memory="), "2048")
+
 
 if __name__ == "__main__":
     unittest.main()
