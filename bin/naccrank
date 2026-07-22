@@ -508,12 +508,29 @@ def build_matcher(pattern):
     return lambda value: bool(value and rx.search(value))
 
 
+def build_matchers(patterns):
+    """Predicate ANDing every occurrence of one repeatable filter flag.
+
+    The flags take action='append', so -V '!attach' -V l is both conditions at
+    once rather than the last one silently winning. AND is the only useful
+    reading: OR is already available inside a single pattern as 'a|b', whereas
+    "not this, but yes that" cannot be written as one regex without lookahead --
+    which is the whole reason '!' exists.
+    """
+    built = [m for m in map(build_matcher, patterns or ()) if m is not None]
+    if not built:
+        return None
+    if len(built) == 1:
+        return built[0]
+    return lambda value: all(m(value) for m in built)
+
+
 def collect_records(path, args):
     # Compiled once here rather than leaning on re's internal cache: this runs
     # per record over a multi-million-line log.
-    want_file = build_matcher(args.file)
-    want_func = build_matcher(args.func)
-    want_var = build_matcher(args.variable)
+    want_file = build_matchers(args.file)
+    want_func = build_matchers(args.func)
+    want_var = build_matchers(args.variable)
     fh = sys.stdin if path is None else open(path, "r", errors="replace")
     try:
         recs = []
@@ -570,13 +587,15 @@ def build_parser():
     f = p.add_argument_group("filters")
     f.add_argument("-t", "--type", choices=tuple(TYPE_KINDS),
                    help="restrict to one section: launch or transfers")
-    f.add_argument("-f", "--file", metavar="REGEX",
-                   help="regex on file path; leading ! excludes")
-    f.add_argument("-F", "--func", metavar="REGEX",
-                   help="regex on function name; leading ! excludes")
-    f.add_argument("-V", "--variable", metavar="REGEX",
+    # append, not store: repeating one of these ANDs the patterns instead of
+    # silently discarding all but the last.
+    f.add_argument("-f", "--file", metavar="REGEX", action="append",
+                   help="regex on file path; leading ! excludes; repeatable")
+    f.add_argument("-F", "--func", metavar="REGEX", action="append",
+                   help="regex on function name; leading ! excludes; repeatable")
+    f.add_argument("-V", "--variable", metavar="REGEX", action="append",
                    help="regex on variable name, transfers only; "
-                        "leading ! excludes")
+                        "leading ! excludes; repeatable")
     f.add_argument("-l", "--line", help="line number N or range A-B")
     f.add_argument("-m", "--min-hits", type=int, default=0)
     f.add_argument("-n", "--limit", type=int, help="keep only the N hottest rows")

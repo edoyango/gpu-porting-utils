@@ -157,6 +157,61 @@ class TestFilters(unittest.TestCase):
         self.assertIsNone(naccrank.build_matcher(None))
         self.assertIsNone(naccrank.build_matcher(""))
 
+
+class TestStackedFilters(unittest.TestCase):
+    """Repeating a regex flag ANDs the patterns, it does not overwrite."""
+
+    def rows(self, argv, section="TRANSFERS"):
+        out, _, _ = run_cli([LOG, "--no-summary"] + argv)
+        blocks = sections(out)
+        return parse_table(blocks[section])[1] if section in blocks else []
+
+    def test_exclude_then_include(self):
+        # The motivating case: drop block_sum, keep anything with an 'l'.
+        rows = self.rows(["-t", "transfers", "-V", "!block_sum", "-V", "l"])
+        self.assertEqual({r["variables"] for r in rows}, {"block_max_pos"})
+
+    def test_a_later_pattern_does_not_replace_an_earlier_one(self):
+        # With action='store' the second -V would win and block_sum would
+        # come back; this is the regression that motivated the change.
+        rows = self.rows(["-t", "transfers", "-V", "!block_sum", "-V", "l"])
+        self.assertTrue(all("block_sum" not in r["variables"] for r in rows))
+
+    def test_order_does_not_matter(self):
+        a, _, _ = run_cli([LOG, "-q", "-V", "!block_sum", "-V", "l"])
+        b, _, _ = run_cli([LOG, "-q", "-V", "l", "-V", "!block_sum"])
+        self.assertEqual(a, b)
+
+    def test_two_positives_must_both_match(self):
+        self.assertEqual(self.rows(["-f", "MOM_coms", "-f", "PPM"]), [])
+        self.assertTrue(self.rows(["-f", "MOM", "-f", "coms"]))
+
+    def test_two_negatives_must_both_miss(self):
+        rows = self.rows(["-F", "!increment", "-F", "!zonal"])
+        self.assertEqual({r["function"] for r in rows}, {"?"})
+
+    def test_stacking_works_on_every_regex_flag(self):
+        for flag in ("-f", "-F", "-V"):
+            with self.subTest(flag=flag):
+                # A pattern matching everything, ANDed with its own negation,
+                # can never keep a row whatever field it reads.
+                self.assertEqual(self.rows(["-t", "transfers", flag, ".", flag, "!."]), [])
+
+    def test_single_use_is_unchanged_by_appending(self):
+        one, _, _ = run_cli([LOG, "-q", "-f", "MOM_coms"])
+        self.assertIn("MOM_coms", one)
+        self.assertNotIn("MOM_continuity", one)
+
+    def test_build_matchers_ands_the_patterns(self):
+        match = naccrank.build_matchers(["!attach", "l"])
+        self.assertTrue(match("block"))
+        self.assertFalse(match("attach_l"))   # fails the negation
+        self.assertFalse(match("box"))        # fails the positive
+
+    def test_build_matchers_with_nothing_set(self):
+        self.assertIsNone(naccrank.build_matchers(None))
+        self.assertIsNone(naccrank.build_matchers([]))
+
     def test_line_exact_and_range(self):
         self.assertEqual([r["line"] for r in self.rows(["--line", "742"])], ["742"])
         lines = {r["line"] for r in self.rows(["--line", "700-742"])}
