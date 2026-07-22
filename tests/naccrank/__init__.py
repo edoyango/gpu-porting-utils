@@ -112,6 +112,10 @@ def sections(stdout):
     """Split CLI output into sections keyed by title (SUMMARY excluded)."""
     out = {}
     for block in stdout.strip().split("\n\n"):
+        # A filter that matches nothing prints no sections at all, so the
+        # split yields one empty block rather than none.
+        if not block.strip():
+            continue
         title = block.splitlines()[0].strip()
         if title.startswith("=") or title == "SUMMARY":
             continue

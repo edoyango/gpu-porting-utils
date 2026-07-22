@@ -76,6 +76,37 @@ class TestFilters(unittest.TestCase):
         rows = self.rows(["--file", "MOM_coms"])
         self.assertTrue(all("MOM_coms" in r["file"] for r in rows))
 
+    def test_variable_regex(self):
+        rows = self.rows(["--variable", "block_sum"])
+        self.assertTrue(all("block_sum" in r["variables"] for r in rows))
+        self.assertEqual({r["line"] for r in rows}, {"740", "742"})
+
+    def test_variable_filters_records_not_rows(self):
+        # Line 742 moves block_max_pos and block_sum(:); filtering on the
+        # latter must leave only its record behind, not the whole group.
+        rows = self.rows(["--variable", "block_sum"])
+        row = next(r for r in rows if r["line"] == "742")
+        self.assertEqual(row["variables"], "block_sum(:)")
+        self.assertEqual(row["#var"], "1")
+
+    def test_variable_is_a_regex_not_a_substring(self):
+        self.assertEqual({r["line"] for r in self.rows(["--variable", "^h\\("])},
+                         {"700"})
+
+    def test_variable_drops_launches(self):
+        # Launch lines carry no variable=, so any --variable empties the section.
+        out, _, _ = run_cli([LOG, "--no-summary", "--variable", "block_sum"])
+        self.assertNotIn("LAUNCHES", out)
+
+    def test_variable_and_file_stay_separate_filters(self):
+        # Both must match; they are ANDed, not ORed into one pattern.
+        self.assertEqual(
+            self.rows(["--variable", "block_sum", "--file", "MOM_continuity"]), [])
+        self.assertEqual(
+            {r["line"] for r in self.rows(["--variable", "block_sum",
+                                           "--file", "MOM_coms"])},
+            {"740", "742"})
+
     def test_line_exact_and_range(self):
         self.assertEqual([r["line"] for r in self.rows(["--line", "742"])], ["742"])
         lines = {r["line"] for r in self.rows(["--line", "700-742"])}
@@ -144,6 +175,7 @@ class TestShortOptions(unittest.TestCase):
         (["-t", "transfers"], ["--type", "transfers"]),
         (["-f", "MOM_coms"], ["--file", "MOM_coms"]),
         (["-F", "zonal"], ["--func", "zonal"]),
+        (["-V", "block_sum"], ["--variable", "block_sum"]),
         (["-l", "742"], ["--line", "742"]),
         (["-m", "3"], ["--min-hits", "3"]),
         (["-n", "2"], ["--limit", "2"]),

@@ -500,6 +500,11 @@ def collect_records(path, args):
                 continue
             if args.line and not line_match(rec["line"], args.line):
                 continue
+            # Launch records carry no variable= at all, so this filter drops
+            # them, the same way --file drops records with no source location.
+            if args.variable and not (rec.get("variable")
+                                      and re.search(args.variable, rec["variable"])):
+                continue
             recs.append(rec)
         return recs
     finally:
@@ -542,6 +547,8 @@ def build_parser():
                    help="restrict to one section: launch or transfers")
     f.add_argument("-f", "--file", help="regex on file path")
     f.add_argument("-F", "--func", help="regex on function name")
+    f.add_argument("-V", "--variable",
+                   help="regex on variable name (transfers only)")
     f.add_argument("-l", "--line", help="line number N or range A-B")
     f.add_argument("-m", "--min-hits", type=int, default=0)
     f.add_argument("-n", "--limit", type=int, help="keep only the N hottest rows")
