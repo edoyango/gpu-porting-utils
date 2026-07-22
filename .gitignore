@@ -216,3 +216,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Test fixtures are inputs to the suite, not build noise.
+!tests/naccrank/data/*.log

@@ -1,0 +1,16 @@
+launch CUDA kernel  file=/home/u/MOM6/src/core/MOM_coms.F90 function=increment_block_ints line=721 device=0 threadid=1 num_gangs=57 num_workers=1 vector_length=128 grid=57 block=128 shared memory=2048
+launch CUDA kernel  file=/home/u/MOM6/src/core/MOM_coms.F90 function=increment_block_ints line=721 device=0 threadid=1 num_gangs=4 num_workers=1 vector_length=128 grid=4 block=128 shared memory=2048
+launch CUDA kernel file=/home/u/MOM6/src/core/MOM_continuity_PPM.F90 function=zonal_mass_flux line=707 device=0 host-threadid=0 num_teams=63 thread_limit=0 kernelname=nvkernel_mom_continuity_ppm_zonal_mass_flux__F1L707_2_ grid=<<<63,1,1>>> block=<<<128,1,1>>> shmem=0b
+launch CUDA kernel file=/home/u/MOM6/src/core/MOM_continuity_PPM.F90 function=zonal_mass_flux line=707 device=0 host-threadid=0 num_teams=63 thread_limit=0 kernelname=nvkernel_mom_continuity_ppm_zonal_mass_flux__F1L707_2_ grid=<<<63,1,1>>> block=<<<128,1,1>>> shmem=0b
+launch CUDA kernel file=/home/u/MOM6/src/core/MOM_continuity_PPM.F90 function=zonal_mass_flux line=707 device=0 host-threadid=0 num_teams=63 thread_limit=0 kernelname=nvkernel_mom_continuity_ppm_zonal_mass_flux__F1L707_2_ grid=<<<63,1,1>>> block=<<<128,1,1>>> shmem=0b
+upload CUDA data file=/home/u/MOM6/src/core/MOM_continuity_PPM.F90 function=zonal_mass_flux line=700 device=0 host-threadid=0 variable=h(:,:,:) bytes=8388608
+upload CUDA data file=/home/u/MOM6/src/core/MOM_continuity_PPM.F90 function=zonal_mass_flux line=700 device=0 host-threadid=0 variable=h(:,:,:) bytes=8388608
+upload CUDA data file=/home/u/MOM6/src/core/MOM_continuity_PPM.F90 function=zonal_mass_flux line=700 device=0 host-threadid=0 variable=h(:,:,:) bytes=8388608
+upload CUDA data file=/home/u/MOM6/src/core/MOM_continuity_PPM.F90 function=zonal_mass_flux line=700 device=0 host-threadid=0 variable=h(:,:,:) bytes=8388608
+upload CUDA data  file=/home/u/MOM6/src/core/MOM_coms.F90 function=increment_block_ints line=740 device=0 threadid=1 variable=block_sum(:) bytes=8
+upload CUDA data  file=/home/u/MOM6/src/core/MOM_coms.F90 function=increment_block_ints line=740 device=0 threadid=1 variable=block_sum(:) bytes=8
+upload CUDA data  file=/home/u/MOM6/src/core/MOM_coms.F90 function=increment_block_ints line=740 device=0 threadid=1 variable=block_sum(:) bytes=8
+upload CUDA data  device=0 threadid=1 variable=_mom_coms_21 bytes=16
+download CUDA data  file=/home/u/MOM6/src/core/MOM_coms.F90 function=increment_block_ints line=742 device=0 threadid=1 variable=block_sum(:) bytes=48
+download CUDA data  file=/home/u/MOM6/src/core/MOM_coms.F90 function=increment_block_ints line=742 device=0 threadid=1 variable=block_max_pos bytes=8
+whalo = 4, ehalo = 4, shalo = 4, nhalo = 4

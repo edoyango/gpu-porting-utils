@@ -1,0 +1,583 @@
+#!/usr/bin/env python3
+"""naccrank - rank and tabulate NV_ACC_NOTIFY offload log output.
+
+Parses the launch/upload/download notifications emitted by the NVIDIA HPC
+compilers (NV_ACC_NOTIFY) and organizes them into ranked tables, the way the
+`sucs` alias does but with structured columns, byte accounting, and a few
+porting-oriented analyses.
+
+Handles both notification dialects that show up in a mixed OpenACC/OpenMP-target
+build:
+
+  OpenACC:  launch CUDA kernel  file=.. function=.. line=.. threadid=1
+            num_gangs=57 .. vector_length=128 grid=57 block=128 shared memory=2048
+  OpenMP :  launch CUDA kernel file=.. function=.. line=.. host-threadid=0
+            num_teams=63 .. kernelname=.. grid=<<<63,1,1>>> block=<<<128,1,1>>> shmem=0b
+
+Input resolution:
+  0 positional files -> read stdin
+  1 positional file  -> parse it
+  2 positional files -> diff mode (first = before, second = after)
+"""
+
+import argparse
+import os
+import re
+import sys
+from collections import defaultdict
+
+VERBS = ("launch", "upload", "download")
+KIND = {"launch": "launch", "upload": "upload", "download": "download"}
+
+# ---------------------------------------------------------------------------
+# Parsing
+# ---------------------------------------------------------------------------
+
+_TRIPLE = re.compile(r"<<<\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*>>>")
+
+
+def norm_dim(value):
+    """Normalize a grid/block value to a compact string.
+
+    '<<<63,1,1>>>' -> '63'   (collapse when trailing dims are 1)
+    '<<<8,2,1>>>'  -> '8,2,1'
+    '57'           -> '57'
+    """
+    m = _TRIPLE.search(value)
+    if m:
+        x, y, z = m.group(1), m.group(2), m.group(3)
+        if y == "1" and z == "1":
+            return x
+        return f"{x},{y},{z}"
+    return value.strip()
+
+
+def first_dim(dim_str):
+    """Leading integer of a normalized grid string, or None."""
+    m = re.match(r"(\d+)", dim_str)
+    return int(m.group(1)) if m else None
+
+
+def norm_bytes(value):
+    """'2048' or '0b' or '4KB' -> integer bytes (best effort, prefix number)."""
+    m = re.match(r"(\d+)", value.strip())
+    return int(m.group(1)) if m else 0
+
+
+def parse_line(line):
+    """Return a dict for a recognized notify line, else None."""
+    stripped = line.strip()
+    verb = None
+    for v in VERBS:
+        if stripped.startswith(v + " CUDA "):
+            verb = v
+            break
+    if verb is None:
+        return None
+
+    # Join the space-bearing "shared memory=" key before whitespace tokenizing.
+    rest = stripped.replace("shared memory=", "shared_memory=")
+    tokens = rest.split()
+
+    kv = {}
+    for tok in tokens:
+        if "=" in tok:
+            key, _, val = tok.partition("=")
+            kv[key] = val
+
+    rec = {
+        "kind": KIND[verb],
+        "file": kv.get("file"),
+        "function": kv.get("function"),
+        "line": kv.get("line"),
+    }
+
+    if verb == "launch":
+        is_omp = (
+            "num_teams" in kv
+            or "kernelname" in kv
+            or "shmem" in kv
+            or "<<<" in kv.get("grid", "")
+        )
+        rec["model"] = "openmp" if is_omp else "openacc"
+        rec["grid"] = norm_dim(kv.get("grid", "")) if "grid" in kv else ""
+        rec["block"] = norm_dim(kv.get("block", "")) if "block" in kv else ""
+        if "shmem" in kv:
+            rec["shmem"] = norm_bytes(kv["shmem"])
+        elif "shared_memory" in kv:
+            rec["shmem"] = norm_bytes(kv["shared_memory"])
+        else:
+            rec["shmem"] = None
+        rec["kernelname"] = kv.get("kernelname")
+    else:  # upload / download
+        rec["variable"] = kv.get("variable")
+        rec["bytes"] = norm_bytes(kv["bytes"]) if "bytes" in kv else 0
+
+    return rec
+
+
+def iter_records(fh, strict=False):
+    for lineno, raw in enumerate(fh, 1):
+        rec = parse_line(raw)
+        if rec is None:
+            if strict and raw.strip():
+                sys.stderr.write(f"naccrank: unparsed line {lineno}: {raw.rstrip()}\n")
+            continue
+        yield rec
+
+
+# ---------------------------------------------------------------------------
+# Aggregation
+# ---------------------------------------------------------------------------
+
+
+class Agg:
+    """Aggregate over one grouping key."""
+
+    __slots__ = ("hits", "total_bytes", "min_bytes", "max_bytes", "variables",
+                 "sample", "min_grid")
+
+    def __init__(self, sample):
+        self.hits = 0
+        self.total_bytes = 0
+        self.min_bytes = None
+        self.max_bytes = None
+        self.variables = set()
+        self.sample = sample      # a representative record for display fields
+        self.min_grid = None      # smallest first-dim grid seen (launches)
+
+    def add(self, rec):
+        self.hits += 1
+        if rec["kind"] == "launch":
+            g = first_dim(rec.get("grid", "") or "")
+            if g is not None:
+                self.min_grid = g if self.min_grid is None else min(self.min_grid, g)
+        else:
+            b = rec.get("bytes", 0)
+            self.total_bytes += b
+            self.min_bytes = b if self.min_bytes is None else min(self.min_bytes, b)
+            self.max_bytes = b if self.max_bytes is None else max(self.max_bytes, b)
+            if rec.get("variable"):
+                self.variables.add(rec["variable"])
+
+
+def group_key(rec):
+    if rec["kind"] == "launch":
+        return (rec["kind"], rec["file"], rec["function"], rec["line"],
+                rec["grid"], rec["block"], rec["shmem"], rec["model"])
+    return (rec["kind"], rec["file"], rec["function"], rec["line"])
+
+
+def line_key(rec):
+    """Coarser key for diff mode: per source line, geometry-independent."""
+    return (rec["kind"], rec["file"], rec["function"], rec["line"])
+
+
+def aggregate(records, key_fn):
+    groups = {}
+    totals = {"launch": 0, "upload": 0, "download": 0,
+              "bytes_up": 0, "bytes_down": 0}
+    for rec in records:
+        totals[rec["kind"]] += 1
+        if rec["kind"] == "upload":
+            totals["bytes_up"] += rec.get("bytes", 0)
+        elif rec["kind"] == "download":
+            totals["bytes_down"] += rec.get("bytes", 0)
+        k = key_fn(rec)
+        agg = groups.get(k)
+        if agg is None:
+            agg = groups[k] = Agg(rec)
+        agg.add(rec)
+    return groups, totals
+
+
+# ---------------------------------------------------------------------------
+# Path display
+# ---------------------------------------------------------------------------
+
+
+def build_pathfn(files, mode, root):
+    """Return a function mapping an absolute file path to its display form."""
+    if mode == "full":
+        return lambda p: p or "?"
+    if mode == "basename":
+        return lambda p: os.path.basename(p) if p else "?"
+
+    # repo-relative: strip common directory prefix (or an explicit --root)
+    real = sorted({f for f in files if f})
+    if root:
+        prefix = root if root.endswith("/") else root + "/"
+    elif len(real) >= 2:
+        prefix = os.path.commonpath(real)
+        prefix = prefix if prefix.endswith("/") else prefix + "/"
+    elif real:
+        prefix = os.path.dirname(real[0]) + "/"
+    else:
+        prefix = ""
+
+    def fn(p):
+        if not p:
+            return "?"
+        return p[len(prefix):] if p.startswith(prefix) else p
+
+    return fn
+
+
+# ---------------------------------------------------------------------------
+# Rendering
+# ---------------------------------------------------------------------------
+
+
+def fmt_int(n):
+    return f"{n:,}"
+
+
+def human_bytes(n):
+    if n is None:
+        return "-"
+    units = ["B", "K", "M", "G", "T"]
+    f = float(n)
+    for u in units:
+        if f < 1024 or u == units[-1]:
+            if u == "B":
+                return f"{int(f)}B"
+            return f"{f:.1f}{u}"
+        f /= 1024
+
+
+def render_table(headers, rows, aligns, fmt):
+    """rows: list of list[str]. aligns: 'l'/'r' per column."""
+    if fmt == "md":
+        out = ["| " + " | ".join(headers) + " |"]
+        seps = []
+        for a in aligns:
+            seps.append("---:" if a == "r" else ":---")
+        out.append("| " + " | ".join(seps) + " |")
+        for r in rows:
+            out.append("| " + " | ".join(r) + " |")
+        return "\n".join(out)
+
+    # aligned text
+    widths = [len(h) for h in headers]
+    for r in rows:
+        for i, c in enumerate(r):
+            widths[i] = max(widths[i], len(c))
+
+    def fmt_row(cells):
+        parts = []
+        for i, c in enumerate(cells):
+            parts.append(c.rjust(widths[i]) if aligns[i] == "r" else c.ljust(widths[i]))
+        return "  ".join(parts).rstrip()
+
+    lines = [fmt_row(headers), fmt_row(["-" * w for w in widths])]
+    lines += [fmt_row(r) for r in rows]
+    return "\n".join(lines)
+
+
+def sort_and_limit(items, limit):
+    """Sort by hits ascending (hottest last), tie-break by display fields.
+
+    Returns the `limit` hottest (still printed ascending) when limit is set.
+    """
+    def tiebreak(kv):
+        s = kv[1].sample
+        return (s.get("file") or "", s.get("function") or "",
+                int(s["line"]) if (s.get("line") or "").isdigit() else 0)
+
+    ordered = sorted(items, key=lambda kv: (kv[1].hits, tiebreak(kv)))
+    if limit is not None and limit < len(ordered):
+        ordered = ordered[-limit:]
+    return ordered
+
+
+def launch_section(groups, pathfn, args, fmt):
+    if args.only_ping_pong:
+        return None
+    items = []
+    for k, a in groups.items():
+        if a.sample["kind"] != "launch":
+            continue
+        if args.only_small_grid and not (a.min_grid is not None
+                                         and a.min_grid <= args.small_grid):
+            continue
+        items.append((k, a))
+    rows = []
+    for _, a in sort_and_limit(items, args.limit):
+        s = a.sample
+        small = a.min_grid is not None and a.min_grid <= args.small_grid
+        flag = "!" if small else ""
+        shmem = "-" if s["shmem"] is None else human_bytes(s["shmem"])
+        rows.append([
+            flag,
+            fmt_int(a.hits),
+            s["model"],
+            s["grid"] or "-",
+            s["block"] or "-",
+            shmem,
+            s["line"] or "?",
+            s["function"] or "?",
+            pathfn(s["file"]),
+        ])
+    if not rows:
+        return None
+    headers = ["", "hits", "model", "grid", "block", "shmem", "line", "function", "file"]
+    aligns = ["l", "r", "l", "r", "r", "r", "r", "l", "l"]
+    return "LAUNCHES\n" + render_table(headers, rows, aligns, fmt)
+
+
+def is_pingpong(a, tiny_bytes):
+    return a.max_bytes is not None and a.max_bytes <= tiny_bytes and a.hits >= 2
+
+
+# Transfer direction as seen from the host: an upload moves data *to* the
+# device, a download brings it back *from* the device.
+DIRECTION = {"upload": "to", "download": "from"}
+
+
+def fmt_variables(variables, limit):
+    """Render the variable names moved by a transfer group.
+
+    Sorted for stable output; truncated to `limit` names with a '+N' tail so a
+    line moving dozens of arrays can't blow out the column (limit 0 = all).
+    """
+    if not variables:
+        return "-"
+    names = sorted(variables)
+    if limit and len(names) > limit:
+        return ", ".join(names[:limit]) + f", +{len(names) - limit}"
+    return ", ".join(names)
+
+
+def transfer_section(groups, pathfn, args, fmt):
+    """Uploads and downloads in one ranked table, distinguished by direction."""
+    if args.only_small_grid:
+        return None
+    items = []
+    for k, a in groups.items():
+        if a.sample["kind"] not in DIRECTION:
+            continue
+        if args.only_ping_pong and not is_pingpong(a, args.tiny_bytes):
+            continue
+        items.append((k, a))
+    rows = []
+    for _, a in sort_and_limit(items, args.limit):
+        s = a.sample
+        pingpong = is_pingpong(a, args.tiny_bytes)
+        flag = "!" if pingpong else ""
+        if a.min_bytes == a.max_bytes:
+            percall = human_bytes(a.min_bytes)
+        else:
+            percall = f"{human_bytes(a.min_bytes)}-{human_bytes(a.max_bytes)}"
+        rows.append([
+            flag,
+            fmt_int(a.hits),
+            DIRECTION[s["kind"]],
+            human_bytes(a.total_bytes),
+            percall,
+            str(len(a.variables)) if a.variables else "-",
+            s["line"] or "?",
+            s["function"] or "?",
+            pathfn(s["file"]),
+            fmt_variables(a.variables, args.max_vars),
+        ])
+    if not rows:
+        return None
+    headers = ["", "hits", "dir", "total", "per-call", "#var", "line", "function",
+               "file", "variables"]
+    aligns = ["l", "r", "l", "r", "r", "r", "r", "l", "l", "l"]
+    return "TRANSFERS\n" + render_table(headers, rows, aligns, fmt)
+
+
+def render_summary(totals, ngroups, fmt):
+    lines = [
+        f"launches:  {fmt_int(totals['launch'])}",
+        f"uploads:   {fmt_int(totals['upload'])}  ({human_bytes(totals['bytes_up'])})",
+        f"downloads: {fmt_int(totals['download'])}  ({human_bytes(totals['bytes_down'])})",
+        f"distinct rows: {fmt_int(ngroups)}",
+    ]
+    if fmt == "md":
+        return "**Totals** &mdash; " + " &nbsp; ".join(l.replace("  ", " ") for l in lines)
+    header = "=" * 60
+    return header + "\nSUMMARY\n" + "\n".join("  " + l for l in lines) + "\n" + header
+
+
+# ---------------------------------------------------------------------------
+# Diff mode
+# ---------------------------------------------------------------------------
+
+
+def run_diff(before_groups, after_groups, pathfn, args, fmt):
+    keys = set(before_groups) | set(after_groups)
+    rows = []
+    for k in keys:
+        b = before_groups.get(k)
+        a = after_groups.get(k)
+        hb = b.hits if b else 0
+        ha = a.hits if a else 0
+        bb = b.total_bytes if b else 0
+        ba = a.total_bytes if a else 0
+        dh = ha - hb
+        db = ba - bb
+        if not args.all and dh == 0 and db == 0:
+            continue
+        sample = (a or b).sample
+        mark = "+" if hb == 0 else ("-" if ha == 0 else "")
+        rows.append((
+            max(abs(dh), 0),  # sort magnitude
+            [
+                mark,
+                k[0],  # kind
+                fmt_int(hb), fmt_int(ha), f"{dh:+d}",
+                human_bytes(bb), human_bytes(ba),
+                (f"{db:+,}" if db else "0"),
+                sample["line"] or "?",
+                sample["function"] or "?",
+                pathfn(sample["file"]),
+            ],
+        ))
+    rows.sort(key=lambda r: r[0], reverse=True)
+    if args.limit is not None:
+        rows = rows[: args.limit]
+    body = [r[1] for r in rows]
+    if not body:
+        return "(no differences)"
+    headers = ["", "kind", "hits<", "hits>", "Δhits", "byt<", "byt>",
+               "Δbyt", "line", "function", "file"]
+    aligns = ["l", "l", "r", "r", "r", "r", "r", "r", "r", "l", "l"]
+    return "DIFF (before -> after)\n" + render_table(headers, body, aligns, fmt)
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+
+def collect_records(path, args):
+    fh = sys.stdin if path is None else open(path, "r", errors="replace")
+    try:
+        recs = []
+        for rec in iter_records(fh, strict=args.strict):
+            if args.type and rec["kind"] != args.type:
+                continue
+            if args.file and not (rec["file"] and re.search(args.file, rec["file"])):
+                continue
+            if args.func and not (rec["function"] and re.search(args.func, rec["function"])):
+                continue
+            if args.line and not line_match(rec["line"], args.line):
+                continue
+            recs.append(rec)
+        return recs
+    finally:
+        if fh is not sys.stdin:
+            fh.close()
+
+
+def line_match(line, spec):
+    if not line or not line.isdigit():
+        return False
+    n = int(line)
+    if "-" in spec:
+        lo, hi = spec.split("-", 1)
+        return int(lo) <= n <= int(hi)
+    return n == int(spec)
+
+
+def build_parser():
+    p = argparse.ArgumentParser(
+        prog="naccrank",
+        description="Rank and tabulate NV_ACC_NOTIFY offload log output.",
+    )
+    p.add_argument("files", nargs="*",
+                   help="0=stdin, 1=parse file, 2=diff (before after)")
+    p.add_argument("-d", "--diff", action="store_true",
+                   help="force diff mode (requires two files)")
+    p.add_argument("-a", "--all", action="store_true",
+                   help="diff mode: include unchanged rows too")
+
+    g = p.add_argument_group("path display")
+    g.add_argument("-p", "--full-path", dest="pathmode", action="store_const",
+                   const="full", help="show full absolute paths")
+    g.add_argument("-b", "--basename", dest="pathmode", action="store_const",
+                   const="basename", help="show file basenames only")
+    g.add_argument("-r", "--root", help="strip this prefix for repo-relative paths")
+    p.set_defaults(pathmode="rel")
+
+    f = p.add_argument_group("filters")
+    f.add_argument("-t", "--type", choices=("launch", "upload", "download"))
+    f.add_argument("-f", "--file", help="regex on file path")
+    f.add_argument("-F", "--func", help="regex on function name")
+    f.add_argument("-l", "--line", help="line number N or range A-B")
+    f.add_argument("-m", "--min-hits", type=int, default=0)
+    f.add_argument("-n", "--limit", type=int, help="keep only the N hottest rows")
+
+    i = p.add_argument_group("insights")
+    i.add_argument("-G", "--small-grid", type=int, default=8,
+                   help="flag launches with first grid dim <= this (default 8)")
+    i.add_argument("-B", "--tiny-bytes", type=int, default=64,
+                   help="flag transfers with per-call bytes <= this (default 64)")
+    i.add_argument("-g", "--only-small-grid", action="store_true")
+    i.add_argument("-P", "--only-ping-pong", action="store_true")
+
+    p.add_argument("-v", "--max-vars", type=int, default=4, metavar="N",
+                   help="transfer variable names to list before truncating "
+                        "(default 4, 0 = all)")
+    p.add_argument("-o", "--format", choices=("text", "md"), default="text")
+    p.add_argument("-q", "--no-summary", action="store_true")
+    p.add_argument("-s", "--strict", action="store_true",
+                   help="warn on non-empty lines that don't parse")
+    return p
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    fmt = args.format
+
+    is_diff = args.diff or len(args.files) == 2
+    if is_diff and len(args.files) != 2:
+        build_parser().error("diff mode needs exactly two files")
+
+    if is_diff:
+        before = collect_records(args.files[0], args)
+        after = collect_records(args.files[1], args)
+        allfiles = [r["file"] for r in before] + [r["file"] for r in after]
+        pathfn = build_pathfn(allfiles, args.pathmode, args.root)
+        bg, _ = aggregate(before, line_key)
+        ag, _ = aggregate(after, line_key)
+        print(run_diff(bg, ag, pathfn, args, fmt))
+        return 0
+
+    path = args.files[0] if args.files else None
+    records = collect_records(path, args)
+    groups, totals = aggregate(records, group_key)
+    if args.min_hits:
+        groups = {k: a for k, a in groups.items() if a.hits >= args.min_hits}
+
+    pathfn = build_pathfn([r["file"] for r in records], args.pathmode, args.root)
+
+    blocks = []
+    if not args.no_summary:
+        blocks.append(render_summary(totals, len(groups), fmt))
+    for maker in (
+        lambda: launch_section(groups, pathfn, args, fmt),
+        lambda: transfer_section(groups, pathfn, args, fmt),
+    ):
+        sec = maker()
+        if sec:
+            blocks.append(sec)
+
+    sep = "\n\n" if fmt == "md" else "\n\n"
+    print(sep.join(blocks))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except BrokenPipeError:
+        try:
+            sys.stdout.close()
+        except Exception:
+            pass
+        sys.exit(0)
+    except KeyboardInterrupt:
+        sys.exit(130)

@@ -1,0 +1,298 @@
+"""End-to-end CLI behaviour: input resolution, filters, diff mode."""
+
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from . import naccrank, parse_table, run_cli, sections, SAMPLE_LOG, SCRIPT
+
+LOG = str(SAMPLE_LOG)
+
+
+class TestInputResolution(unittest.TestCase):
+    def test_file_argument(self):
+        out, _, code = run_cli([LOG])
+        self.assertEqual(code, 0)
+        self.assertIn("LAUNCHES", out)
+        self.assertIn("TRANSFERS", out)
+
+    def test_stdin_when_no_files(self):
+        out, _, code = run_cli(["--no-summary"], stdin=SAMPLE_LOG.read_text())
+        self.assertEqual(code, 0)
+        self.assertIn("TRANSFERS", out)
+
+    def test_summary_present_by_default_and_suppressible(self):
+        self.assertIn("SUMMARY", run_cli([LOG])[0])
+        self.assertNotIn("SUMMARY", run_cli([LOG, "--no-summary"])[0])
+
+    def test_empty_input_does_not_crash(self):
+        out, _, code = run_cli([], stdin="")
+        self.assertEqual(code, 0)
+        self.assertIn("distinct rows: 0", out)
+
+    def test_runs_as_an_executable_script(self):
+        proc = subprocess.run([sys.executable, str(SCRIPT), LOG, "-n", "2"],
+                              capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("TRANSFERS", proc.stdout)
+
+
+class TestFilters(unittest.TestCase):
+    def rows(self, argv, section="TRANSFERS"):
+        out, _, _ = run_cli([LOG, "--no-summary"] + argv)
+        blocks = sections(out)
+        if section not in blocks:
+            return []
+        return parse_table(blocks[section])[1]
+
+    def test_type_narrows_transfers_to_one_direction(self):
+        self.assertEqual({r["dir"] for r in self.rows(["--type", "download"])},
+                         {"from"})
+        self.assertEqual({r["dir"] for r in self.rows(["--type", "upload"])},
+                         {"to"})
+
+    def test_type_launch_leaves_no_transfer_section(self):
+        out, _, _ = run_cli([LOG, "--no-summary", "--type", "launch"])
+        self.assertNotIn("TRANSFERS", out)
+
+    def test_func_regex(self):
+        rows = self.rows(["--func", "zonal_mass_flux"])
+        self.assertEqual({r["function"] for r in rows}, {"zonal_mass_flux"})
+
+    def test_file_regex(self):
+        rows = self.rows(["--file", "MOM_coms"])
+        self.assertTrue(all("MOM_coms" in r["file"] for r in rows))
+
+    def test_line_exact_and_range(self):
+        self.assertEqual([r["line"] for r in self.rows(["--line", "742"])], ["742"])
+        lines = {r["line"] for r in self.rows(["--line", "700-742"])}
+        self.assertEqual(lines, {"700", "740", "742"})
+
+    def test_min_hits(self):
+        rows = self.rows(["--min-hits", "3"])
+        self.assertTrue(all(int(r["hits"]) >= 3 for r in rows))
+
+    def test_max_vars_truncates_the_variables_column(self):
+        rows = self.rows(["--max-vars", "1", "--line", "742"])
+        self.assertEqual(rows[0]["variables"], "block_max_pos, +1")
+
+    def test_max_vars_zero_lists_all(self):
+        rows = self.rows(["--max-vars", "0", "--line", "742"])
+        self.assertEqual(rows[0]["variables"], "block_max_pos, block_sum(:)")
+
+    def test_limit_keeps_the_hottest_rows(self):
+        rows = self.rows(["-n", "1"])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["hits"], "4")
+
+
+class TestInsightFilters(unittest.TestCase):
+    """-n must be applied *after* the insight filters, not before."""
+
+    def test_only_ping_pong_keeps_only_flagged_rows(self):
+        out, _, _ = run_cli([LOG, "--no-summary", "--only-ping-pong"])
+        _, rows = parse_table(sections(out)["TRANSFERS"])
+        self.assertEqual({r["line"] for r in rows}, {"740", "742"})
+        self.assertNotIn("LAUNCHES", out)
+
+    def test_limit_does_not_hide_qualifying_ping_pong_rows(self):
+        # The hottest transfer overall (line 700, 4 hits) is not ping-pong; a
+        # limit applied first would trim to it and leave an empty table.
+        out, _, _ = run_cli([LOG, "--no-summary", "--only-ping-pong", "-n", "1"])
+        _, rows = parse_table(sections(out)["TRANSFERS"])
+        self.assertEqual([r["line"] for r in rows], ["740"])
+
+    def test_only_small_grid_keeps_only_flagged_rows(self):
+        out, _, _ = run_cli([LOG, "--no-summary", "--only-small-grid"])
+        _, rows = parse_table(sections(out)["LAUNCHES"])
+        self.assertEqual([r["grid"] for r in rows], ["4"])
+        self.assertNotIn("TRANSFERS", out)
+
+    def test_limit_does_not_hide_qualifying_small_grid_rows(self):
+        # Hottest launch (line 707, grid 63, 3 hits) is not small-grid.
+        out, _, _ = run_cli([LOG, "--no-summary", "--only-small-grid", "-n", "1"])
+        _, rows = parse_table(sections(out)["LAUNCHES"])
+        self.assertEqual([r["grid"] for r in rows], ["4"])
+
+    def test_thresholds_are_configurable(self):
+        out, _, _ = run_cli([LOG, "--no-summary", "--small-grid", "1"])
+        _, rows = parse_table(sections(out)["LAUNCHES"])
+        self.assertEqual([r[""] for r in rows], ["", "", ""])
+
+
+class TestShortOptions(unittest.TestCase):
+    """Every long option has a short form, and they agree."""
+
+    PAIRS = [
+        (["-d"], ["--diff"]),
+        (["-a"], ["--all"]),
+        (["-p"], ["--full-path"]),
+        (["-b"], ["--basename"]),
+        (["-r", "/home/u"], ["--root", "/home/u"]),
+        (["-t", "upload"], ["--type", "upload"]),
+        (["-f", "MOM_coms"], ["--file", "MOM_coms"]),
+        (["-F", "zonal"], ["--func", "zonal"]),
+        (["-l", "742"], ["--line", "742"]),
+        (["-m", "3"], ["--min-hits", "3"]),
+        (["-n", "2"], ["--limit", "2"]),
+        (["-G", "16"], ["--small-grid", "16"]),
+        (["-B", "128"], ["--tiny-bytes", "128"]),
+        (["-g"], ["--only-small-grid"]),
+        (["-P"], ["--only-ping-pong"]),
+        (["-v", "2"], ["--max-vars", "2"]),
+        (["-o", "md"], ["--format", "md"]),
+        (["-q"], ["--no-summary"]),
+        (["-s"], ["--strict"]),
+    ]
+
+    def test_short_and_long_forms_parse_identically(self):
+        for short, long in self.PAIRS:
+            with self.subTest(option=long[0]):
+                self.assertEqual(vars(naccrank.build_parser().parse_args(short)),
+                                 vars(naccrank.build_parser().parse_args(long)))
+
+    def test_every_optional_has_a_short_form(self):
+        actions = [a for a in naccrank.build_parser()._actions
+                   if a.option_strings and a.dest != "help"]
+        missing = [a.dest for a in actions
+                   if not any(o.startswith("-") and not o.startswith("--")
+                              for o in a.option_strings)]
+        self.assertEqual(missing, [])
+
+    def test_short_forms_are_unique(self):
+        shorts = [o for a in naccrank.build_parser()._actions
+                  for o in a.option_strings
+                  if len(o) == 2 and not o.startswith("--")]
+        self.assertEqual(len(shorts), len(set(shorts)))
+
+    def test_short_forms_work_end_to_end(self):
+        long_out, _, _ = run_cli([LOG, "--no-summary", "--type", "download",
+                                  "--max-vars", "1"])
+        short_out, _, _ = run_cli([LOG, "-q", "-t", "download", "-v", "1"])
+        self.assertEqual(short_out, long_out)
+
+    def test_short_flags_can_be_bundled(self):
+        bundled, _, _ = run_cli([LOG, "-qgb"])
+        spelled, _, _ = run_cli([LOG, "--no-summary", "--only-small-grid",
+                                 "--basename"])
+        self.assertEqual(bundled, spelled)
+
+
+class TestPathOptions(unittest.TestCase):
+    def files(self, argv):
+        out, _, _ = run_cli([LOG, "--no-summary", "--type", "launch"] + argv)
+        return [r["file"] for r in parse_table(sections(out)["LAUNCHES"])[1]]
+
+    def test_repo_relative_by_default(self):
+        self.assertIn("MOM_coms.F90", self.files([])[0])
+        self.assertFalse(self.files([])[0].startswith("/"))
+
+    def test_full_path(self):
+        self.assertTrue(all(f.startswith("/") for f in self.files(["--full-path"])))
+
+    def test_basename(self):
+        self.assertTrue(all("/" not in f for f in self.files(["--basename"])))
+
+    def test_root_prefix(self):
+        files = self.files(["--root", "/home/u/MOM6"])
+        self.assertTrue(all(f.startswith("src/core/") for f in files))
+
+
+class TestDiffMode(unittest.TestCase):
+    def write(self, text):
+        fh = tempfile.NamedTemporaryFile("w", suffix=".log", delete=False)
+        fh.write(text)
+        fh.close()
+        self.addCleanup(lambda: Path(fh.name).unlink(missing_ok=True))
+        return fh.name
+
+    LAUNCH = ("launch CUDA kernel file=/a/b.F90 function=f line=10 "
+              "grid=<<<64,1,1>>> block=<<<128,1,1>>> shmem=0b\n")
+    UPLOAD = ("upload CUDA data  file=/a/b.F90 function=g line=20 "
+              "variable=v bytes=1024\n")
+
+    def test_two_files_trigger_diff_mode(self):
+        before = self.write(self.LAUNCH * 3)
+        after = self.write(self.LAUNCH * 5)
+        out, _, code = run_cli([before, after])
+        self.assertEqual(code, 0)
+        self.assertIn("DIFF (before -> after)", out)
+        _, rows = parse_table(out)
+        self.assertEqual(rows[0]["hits<"], "3")
+        self.assertEqual(rows[0]["hits>"], "5")
+        self.assertEqual(rows[0]["Δhits"], "+2")
+
+    def test_added_and_removed_rows_are_marked(self):
+        before = self.write(self.LAUNCH)
+        after = self.write(self.LAUNCH + self.UPLOAD)
+        out, _, _ = run_cli([before, after])
+        _, rows = parse_table(out)
+        marks = {r["kind"]: r[""] for r in rows}
+        self.assertEqual(marks["upload"], "+")
+
+        out, _, _ = run_cli([after, before])
+        _, rows = parse_table(out)
+        marks = {r["kind"]: r[""] for r in rows}
+        self.assertEqual(marks["upload"], "-")
+
+    def test_byte_deltas_are_signed(self):
+        before = self.write(self.UPLOAD)
+        after = self.write(self.UPLOAD * 3)
+        out, _, _ = run_cli([before, after])
+        _, rows = parse_table(out)
+        self.assertEqual(rows[0]["Δbyt"], "+2,048")
+
+    def test_unchanged_rows_are_hidden_unless_all(self):
+        same = self.write(self.LAUNCH)
+        other = self.write(self.LAUNCH)
+        self.assertIn("(no differences)", run_cli([same, other])[0])
+        out, _, _ = run_cli([same, other, "--all"])
+        self.assertIn("DIFF", out)
+
+    def test_geometry_changes_are_not_spurious_adds(self):
+        # Diff keys on source line, so a regeometried kernel is one changed
+        # row rather than an add plus a remove.
+        before = self.write(self.LAUNCH)
+        after = self.write(self.LAUNCH.replace("<<<64,1,1>>>", "<<<32,1,1>>>") * 2)
+        out, _, _ = run_cli([before, after])
+        _, rows = parse_table(out)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][""], "")
+
+    def test_diff_flag_requires_two_files(self):
+        with self.assertRaises(SystemExit) as ctx:
+            run_cli([LOG, "--diff"])
+        self.assertNotEqual(ctx.exception.code, 0)
+
+
+class TestOutputFormats(unittest.TestCase):
+    def test_markdown(self):
+        out, _, _ = run_cli([LOG, "--format", "md"])
+        self.assertIn("**Totals**", out)
+        self.assertIn("| dir |", out)
+
+    def test_text_is_the_default(self):
+        self.assertIn("=" * 60, run_cli([LOG])[0])
+
+
+class TestRobustness(unittest.TestCase):
+    def test_strict_reports_noise_lines(self):
+        _, err, _ = run_cli([LOG, "--strict", "--no-summary"])
+        self.assertIn("whalo", err)
+
+    def test_noise_is_silent_without_strict(self):
+        _, err, _ = run_cli([LOG, "--no-summary"])
+        self.assertEqual(err, "")
+
+    def test_broken_pipe_exits_cleanly(self):
+        proc = subprocess.run(
+            f"{sys.executable} {SCRIPT} {LOG} | head -1",
+            shell=True, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0)
+        self.assertNotIn("BrokenPipeError", proc.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
