@@ -4,6 +4,8 @@ import unittest
 
 from . import naccrank, records, SAMPLE_LOG
 
+PATH_MODES = naccrank.PATH_MODES
+
 
 def sample_records():
     with open(SAMPLE_LOG) as fh:
@@ -154,7 +156,7 @@ class TestPathDisplay(unittest.TestCase):
         self.assertEqual(fn(None), "?")
 
     def test_missing_path_renders_as_question_mark(self):
-        for mode in ("rel", "full", "basename"):
+        for mode in PATH_MODES:
             fn = naccrank.build_pathfn(self.FILES, mode, None)
             self.assertEqual(fn(None), "?")
 
@@ -170,9 +172,9 @@ class TestPathDisplay(unittest.TestCase):
         fn = naccrank.build_pathfn(self.FILES, "rel", "/home/u/MOM6")
         self.assertEqual(fn("/opt/nvidia/thing.F90"), "/opt/nvidia/thing.F90")
 
-    def test_full_and_basename_modes(self):
+    def test_full_and_filename_modes(self):
         full = naccrank.build_pathfn(self.FILES, "full", None)
-        base = naccrank.build_pathfn(self.FILES, "basename", None)
+        base = naccrank.build_pathfn(self.FILES, "filename", None)
         self.assertEqual(full(self.FILES[0]), self.FILES[0])
         self.assertEqual(base(self.FILES[0]), "MOM_coms.F90")
 

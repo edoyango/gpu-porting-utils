@@ -139,8 +139,7 @@ class TestShortOptions(unittest.TestCase):
     PAIRS = [
         (["-d"], ["--diff"]),
         (["-a"], ["--all"]),
-        (["-p"], ["--full-path"]),
-        (["-b"], ["--basename"]),
+        (["-p", "rel"], ["--path", "rel"]),
         (["-r", "/home/u"], ["--root", "/home/u"]),
         (["-t", "transfers"], ["--type", "transfers"]),
         (["-f", "MOM_coms"], ["--file", "MOM_coms"]),
@@ -185,9 +184,8 @@ class TestShortOptions(unittest.TestCase):
         self.assertEqual(short_out, long_out)
 
     def test_short_flags_can_be_bundled(self):
-        bundled, _, _ = run_cli([LOG, "-qgb"])
-        spelled, _, _ = run_cli([LOG, "--no-summary", "--only-small-grid",
-                                 "--basename"])
+        bundled, _, _ = run_cli([LOG, "-qg"])
+        spelled, _, _ = run_cli([LOG, "--no-summary", "--only-small-grid"])
         self.assertEqual(bundled, spelled)
 
 
@@ -196,19 +194,46 @@ class TestPathOptions(unittest.TestCase):
         out, _, _ = run_cli([LOG, "--no-summary", "--type", "launch"] + argv)
         return [r["file"] for r in parse_table(sections(out)["LAUNCHES"])[1]]
 
-    def test_repo_relative_by_default(self):
-        self.assertIn("MOM_coms.F90", self.files([])[0])
-        self.assertFalse(self.files([])[0].startswith("/"))
+    def test_filename_is_the_default(self):
+        self.assertTrue(all("/" not in f for f in self.files([])))
+        self.assertIn("MOM_coms.F90", self.files([]))
+
+    def test_explicit_filename_matches_the_default(self):
+        self.assertEqual(self.files(["--path", "filename"]), self.files([]))
 
     def test_full_path(self):
-        self.assertTrue(all(f.startswith("/") for f in self.files(["--full-path"])))
+        self.assertTrue(all(f.startswith("/") for f in self.files(["--path", "full"])))
 
-    def test_basename(self):
-        self.assertTrue(all("/" not in f for f in self.files(["--basename"])))
+    def test_rel_strips_the_common_prefix(self):
+        # Every fixture file sits in one directory, so 'rel' bottoms out at the
+        # filename here; --root is what makes the distinction visible.
+        self.assertEqual(self.files(["--path", "rel"]), self.files([]))
+        files = self.files(["--path", "rel", "--root", "/home/u"])
+        self.assertTrue(all(f.startswith("MOM6/src/core/") for f in files))
 
-    def test_root_prefix(self):
+    def test_root_alone_implies_rel_mode(self):
         files = self.files(["--root", "/home/u/MOM6"])
         self.assertTrue(all(f.startswith("src/core/") for f in files))
+
+    def test_path_wins_over_an_implied_root(self):
+        files = self.files(["--root", "/home/u/MOM6", "--path", "full"])
+        self.assertTrue(all(f.startswith("/home/u/") for f in files))
+
+    def test_invalid_mode_is_rejected(self):
+        with self.assertRaises(SystemExit):
+            run_cli([LOG, "--path", "basename"])
+
+    def test_mode_names_match_the_parser(self):
+        self.assertEqual(naccrank.PATH_MODES, ("filename", "rel", "full"))
+
+    def test_resolve_pathmode(self):
+        resolve = naccrank.resolve_pathmode
+        self.assertEqual(resolve(naccrank.build_parser().parse_args([])), "filename")
+        self.assertEqual(
+            resolve(naccrank.build_parser().parse_args(["-r", "/x"])), "rel")
+        self.assertEqual(
+            resolve(naccrank.build_parser().parse_args(["-r", "/x", "-p", "full"])),
+            "full")
 
 
 class TestDiffMode(unittest.TestCase):

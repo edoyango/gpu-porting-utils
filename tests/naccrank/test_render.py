@@ -12,7 +12,7 @@ def sample_groups(key_fn=None):
 
 
 def pathfn():
-    return naccrank.build_pathfn([], "basename", None)
+    return naccrank.build_pathfn([], "filename", None)
 
 
 class TestTransferSection(unittest.TestCase):

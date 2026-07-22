@@ -200,11 +200,19 @@ def aggregate(records, key_fn):
 # ---------------------------------------------------------------------------
 
 
+PATH_MODES = ("filename", "rel", "full")
+
+
+def resolve_pathmode(args):
+    """--path wins; a bare --root implies the mode it configures."""
+    return args.pathmode or ("rel" if args.root else "filename")
+
+
 def build_pathfn(files, mode, root):
     """Return a function mapping an absolute file path to its display form."""
     if mode == "full":
         return lambda p: p or "?"
-    if mode == "basename":
+    if mode == "filename":
         return lambda p: os.path.basename(p) if p else "?"
 
     # repo-relative: strip common directory prefix (or an explicit --root)
@@ -499,12 +507,12 @@ def build_parser():
                    help="diff mode: include unchanged rows too")
 
     g = p.add_argument_group("path display")
-    g.add_argument("-p", "--full-path", dest="pathmode", action="store_const",
-                   const="full", help="show full absolute paths")
-    g.add_argument("-b", "--basename", dest="pathmode", action="store_const",
-                   const="basename", help="show file basenames only")
-    g.add_argument("-r", "--root", help="strip this prefix for repo-relative paths")
-    p.set_defaults(pathmode="rel")
+    g.add_argument("-p", "--path", dest="pathmode", choices=PATH_MODES,
+                   default=None, metavar="MODE",
+                   help="how to print file paths: filename (default), rel "
+                        "(repo-relative, common prefix stripped), or full")
+    g.add_argument("-r", "--root", metavar="PREFIX",
+                   help="prefix to strip in rel mode (implies --path rel)")
 
     f = p.add_argument_group("filters")
     f.add_argument("-t", "--type", choices=tuple(TYPE_KINDS),
@@ -545,7 +553,7 @@ def main(argv=None):
         before = collect_records(args.files[0], args)
         after = collect_records(args.files[1], args)
         allfiles = [r["file"] for r in before] + [r["file"] for r in after]
-        pathfn = build_pathfn(allfiles, args.pathmode, args.root)
+        pathfn = build_pathfn(allfiles, resolve_pathmode(args), args.root)
         bg, _ = aggregate(before, line_key)
         ag, _ = aggregate(after, line_key)
         print(run_diff(bg, ag, pathfn, args, fmt))
@@ -557,7 +565,8 @@ def main(argv=None):
     if args.min_hits:
         groups = {k: a for k, a in groups.items() if a.hits >= args.min_hits}
 
-    pathfn = build_pathfn([r["file"] for r in records], args.pathmode, args.root)
+    pathfn = build_pathfn([r["file"] for r in records],
+                          resolve_pathmode(args), args.root)
 
     blocks = []
     if not args.no_summary:
