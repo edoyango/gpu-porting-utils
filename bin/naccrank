@@ -349,14 +349,14 @@ def launch_section(groups, pathfn, args, fmt):
             s["grid"] or "-",
             s["block"] or "-",
             shmem,
+            pathfn(s["file"]),
             s["line"] or "?",
             s["function"] or "?",
-            pathfn(s["file"]),
         ])
     if not rows:
         return None
-    headers = ["", "hits", "model", "grid", "block", "shmem", "line", "function", "file"]
-    aligns = ["l", "r", "l", "r", "r", "r", "r", "l", "l"]
+    headers = ["", "hits", "model", "grid", "block", "shmem", "file", "line", "function"]
+    aligns = ["l", "r", "l", "r", "r", "r", "l", "r", "l"]
     return "LAUNCHES\n" + render_table(headers, rows, aligns, fmt)
 
 
@@ -406,20 +406,20 @@ def transfer_section(groups, pathfn, args, fmt):
         rows.append([
             flag,
             fmt_int(a.hits),
+            pathfn(s["file"]),
+            s["line"] or "?",
+            s["function"] or "?",
             DIRECTION[s["kind"]],
             human_bytes(a.total_bytes),
             percall,
             str(len(a.variables)) if a.variables else "-",
-            s["line"] or "?",
-            s["function"] or "?",
-            pathfn(s["file"]),
             fmt_variables(a.variables, args.max_vars),
         ])
     if not rows:
         return None
-    headers = ["", "hits", "dir", "total", "per-call", "#var", "line", "function",
-               "file", "variables"]
-    aligns = ["l", "r", "l", "r", "r", "r", "r", "l", "l", "l"]
+    headers = ["", "hits", "file", "line", "function", "dir", "total", "per-call",
+               "#var", "variables"]
+    aligns = ["l", "r", "l", "r", "l", "l", "r", "r", "r", "l"]
     return "TRANSFERS\n" + render_table(headers, rows, aligns, fmt)
 
 
@@ -465,9 +465,9 @@ def run_diff(before_groups, after_groups, pathfn, args, fmt):
                 fmt_int(hb), fmt_int(ha), f"{dh:+d}",
                 human_bytes(bb), human_bytes(ba),
                 (f"{db:+,}" if db else "0"),
+                pathfn(sample["file"]),
                 sample["line"] or "?",
                 sample["function"] or "?",
-                pathfn(sample["file"]),
             ],
         ))
     rows.sort(key=lambda r: r[0], reverse=True)
@@ -477,8 +477,8 @@ def run_diff(before_groups, after_groups, pathfn, args, fmt):
     if not body:
         return "(no differences)"
     headers = ["", "kind", "hits<", "hits>", "Δhits", "byt<", "byt>",
-               "Δbyt", "line", "function", "file"]
-    aligns = ["l", "l", "r", "r", "r", "r", "r", "r", "r", "l", "l"]
+               "Δbyt", "file", "line", "function"]
+    aligns = ["l", "l", "r", "r", "r", "r", "r", "r", "l", "r", "l"]
     return "DIFF (before -> after)\n" + render_table(headers, body, aligns, fmt)
 
 

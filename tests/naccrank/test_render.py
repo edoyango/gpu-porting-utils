@@ -2,7 +2,8 @@
 
 import unittest
 
-from . import naccrank, default_args, parse_table, records, SAMPLE_LOG
+from . import (naccrank, default_args, parse_table, records, run_cli,
+               sections, table_headers, SAMPLE_LOG)
 
 
 def sample_groups(key_fn=None):
@@ -89,6 +90,50 @@ class TestTransferSection(unittest.TestCase):
     def test_empty_input_yields_no_section(self):
         self.assertIsNone(naccrank.transfer_section(
             {}, pathfn(), default_args(), "text"))
+
+
+class TestColumnOrder(unittest.TestCase):
+    """Column order is a deliberate layout choice, so pin it.
+
+    parse_table looks cells up by header name and cannot see a reordering;
+    these read the printed order off the separator row instead.
+    """
+
+    def test_launch_columns(self):
+        text = naccrank.launch_section(
+            sample_groups(), pathfn(), default_args(), "text")
+        self.assertEqual(table_headers(text),
+                         ["", "hits", "model", "grid", "block", "shmem",
+                          "file", "line", "function"])
+
+    def test_transfer_columns(self):
+        # Location first, then what moved; the variable names sit last because
+        # they are the only unbounded-width column.
+        text = naccrank.transfer_section(
+            sample_groups(), pathfn(), default_args(), "text")
+        self.assertEqual(table_headers(text),
+                         ["", "hits", "file", "line", "function", "dir",
+                          "total", "per-call", "#var", "variables"])
+
+    def test_diff_columns(self):
+        # Diffing a log against itself leaves no row added or removed, so the
+        # +/- flag column renders at width 0 and drops out of the table.
+        out, _, _ = run_cli([str(SAMPLE_LOG), str(SAMPLE_LOG), "-a", "-q"])
+        self.assertEqual(table_headers(sections(out)["DIFF (before -> after)"]),
+                         ["kind", "hits<", "hits>", "Δhits", "byt<",
+                          "byt>", "Δbyt", "file", "line", "function"])
+
+    def test_location_columns_are_ordered_the_same_everywhere(self):
+        launch = naccrank.launch_section(
+            sample_groups(), pathfn(), default_args(), "text")
+        transfer = naccrank.transfer_section(
+            sample_groups(), pathfn(), default_args(), "text")
+        out, _, _ = run_cli([str(SAMPLE_LOG), str(SAMPLE_LOG), "-a", "-q"])
+        diff = sections(out)["DIFF (before -> after)"]
+        for text in (launch, transfer, diff):
+            heads = table_headers(text)
+            located = [h for h in heads if h in ("file", "line", "function")]
+            self.assertEqual(located, ["file", "line", "function"])
 
 
 class TestVariableFormatting(unittest.TestCase):
