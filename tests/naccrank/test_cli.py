@@ -107,6 +107,56 @@ class TestFilters(unittest.TestCase):
                                            "--file", "MOM_coms"])},
             {"740", "742"})
 
+    def test_negated_file_excludes(self):
+        self.assertTrue(all("MOM_coms" not in r["file"]
+                            for r in self.rows(["--file", "!MOM_coms"])))
+
+    def test_negated_func_excludes(self):
+        # '?' is the location-less descriptor, which negation keeps.
+        rows = self.rows(["--func", "!increment"])
+        self.assertEqual({r["function"] for r in rows}, {"zonal_mass_flux", "?"})
+
+    def test_negated_variable_excludes(self):
+        rows = self.rows(["--variable", "!block_sum"])
+        self.assertTrue(all("block_sum" not in r["variables"] for r in rows))
+        # 742 survives on its other variable, block_max_pos; 700 moves h(:,:,:);
+        # '?' has no variable= at all.
+        self.assertEqual({r["line"] for r in rows}, {"?", "700", "742"})
+
+    def test_negation_is_the_complement_of_the_plain_filter(self):
+        every = {(r["file"], r["line"], r["dir"]) for r in self.rows([])}
+        kept = {(r["file"], r["line"], r["dir"])
+                for r in self.rows(["--func", "increment"])}
+        dropped = {(r["file"], r["line"], r["dir"])
+                   for r in self.rows(["--func", "!increment"])}
+        self.assertEqual(kept | dropped, every)
+        self.assertEqual(kept & dropped, set())
+
+    def test_negation_keeps_records_missing_the_field(self):
+        # The location-less module descriptor is not the file you named, so it
+        # is also not the file you asked to hide.
+        rows = self.rows(["--file", "!MOM_coms"])
+        self.assertIn("?", {r["file"] for r in rows})
+
+    def test_negated_variable_keeps_launches(self):
+        # Launches carry no variable=, so !x cannot exclude them.
+        out, _, _ = run_cli([LOG, "--no-summary", "--variable", "!block_sum"])
+        self.assertIn("LAUNCHES", out)
+
+    def test_bang_is_only_special_in_the_leading_position(self):
+        # A '!' anywhere else is an ordinary regex literal, not a negation.
+        self.assertTrue(naccrank.build_matcher("a!b")("xa!by"))
+        self.assertFalse(naccrank.build_matcher("a!b")("ab"))
+
+    def test_literal_leading_bang_via_a_character_class(self):
+        match = naccrank.build_matcher("[!]x")
+        self.assertTrue(match("!x"))
+        self.assertFalse(match("x"))
+
+    def test_unset_filter_builds_no_matcher(self):
+        self.assertIsNone(naccrank.build_matcher(None))
+        self.assertIsNone(naccrank.build_matcher(""))
+
     def test_line_exact_and_range(self):
         self.assertEqual([r["line"] for r in self.rows(["--line", "742"])], ["742"])
         lines = {r["line"] for r in self.rows(["--line", "700-742"])}

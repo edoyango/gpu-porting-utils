@@ -487,23 +487,48 @@ def run_diff(before_groups, after_groups, pathfn, args, fmt):
 # ---------------------------------------------------------------------------
 
 
+def build_matcher(pattern):
+    """Predicate for one regex filter, or None if the filter is unset.
+
+    A leading '!' inverts the match: -f '!MOM_coms' keeps everything that is
+    *not* MOM_coms. Write a literal leading '!' as '[!]', which the regex engine
+    already handles -- no escaping rule of our own.
+
+    Records missing the field are treated as non-matching, so they fail a
+    positive filter and pass a negative one. That asymmetry is deliberate: a
+    transfer with no file= is not the file you asked for, and it is also not the
+    file you asked to hide.
+    """
+    if not pattern:
+        return None
+    negate = pattern.startswith("!")
+    rx = re.compile(pattern[1:] if negate else pattern)
+    if negate:
+        return lambda value: not (value and rx.search(value))
+    return lambda value: bool(value and rx.search(value))
+
+
 def collect_records(path, args):
+    # Compiled once here rather than leaning on re's internal cache: this runs
+    # per record over a multi-million-line log.
+    want_file = build_matcher(args.file)
+    want_func = build_matcher(args.func)
+    want_var = build_matcher(args.variable)
     fh = sys.stdin if path is None else open(path, "r", errors="replace")
     try:
         recs = []
         for rec in iter_records(fh, strict=args.strict):
             if args.type and rec["kind"] not in TYPE_KINDS[args.type]:
                 continue
-            if args.file and not (rec["file"] and re.search(args.file, rec["file"])):
+            if want_file and not want_file(rec["file"]):
                 continue
-            if args.func and not (rec["function"] and re.search(args.func, rec["function"])):
+            if want_func and not want_func(rec["function"]):
                 continue
             if args.line and not line_match(rec["line"], args.line):
                 continue
-            # Launch records carry no variable= at all, so this filter drops
-            # them, the same way --file drops records with no source location.
-            if args.variable and not (rec.get("variable")
-                                      and re.search(args.variable, rec["variable"])):
+            # Launch records carry no variable= at all, so a positive filter
+            # drops them and a negated one keeps them all.
+            if want_var and not want_var(rec.get("variable")):
                 continue
             recs.append(rec)
         return recs
@@ -545,10 +570,13 @@ def build_parser():
     f = p.add_argument_group("filters")
     f.add_argument("-t", "--type", choices=tuple(TYPE_KINDS),
                    help="restrict to one section: launch or transfers")
-    f.add_argument("-f", "--file", help="regex on file path")
-    f.add_argument("-F", "--func", help="regex on function name")
-    f.add_argument("-V", "--variable",
-                   help="regex on variable name (transfers only)")
+    f.add_argument("-f", "--file", metavar="REGEX",
+                   help="regex on file path; leading ! excludes")
+    f.add_argument("-F", "--func", metavar="REGEX",
+                   help="regex on function name; leading ! excludes")
+    f.add_argument("-V", "--variable", metavar="REGEX",
+                   help="regex on variable name, transfers only; "
+                        "leading ! excludes")
     f.add_argument("-l", "--line", help="line number N or range A-B")
     f.add_argument("-m", "--min-hits", type=int, default=0)
     f.add_argument("-n", "--limit", type=int, help="keep only the N hottest rows")
