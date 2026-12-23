@@ -1,0 +1,12 @@
+{
+ "left_reasons": [],
+ "must_contain": [
+  "error stop"
+ ],
+ "options": [
+  "--check-present"
+ ],
+ "rewritten": 1,
+ "strict_exit": 0,
+ "two_versions": 0
+}

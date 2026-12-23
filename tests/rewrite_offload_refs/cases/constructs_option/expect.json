@@ -1,0 +1,9 @@
+{
+ "aliases": ["CS%coef", "CS%w"],
+ "left_reasons": [],
+ "must_contain": ["h\\(i\\) = h\\(i\\) \\* CS%w\\(i\\)", "h\\(i\\) = h\\(i\\) - CS%coef"],
+ "options": ["--constructs=do-concurrent"],
+ "rewritten": 1,
+ "strict_exit": 0,
+ "two_versions": 0
+}

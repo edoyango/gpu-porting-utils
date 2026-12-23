@@ -1,0 +1,11 @@
+{
+ "left_reasons": [
+  "do concurrent limit"
+ ],
+ "must_contain": [
+  "DO_LOCALITY\\(local\\(tmp\\)\\)"
+ ],
+ "rewritten": 1,
+ "strict_exit": 0,
+ "two_versions": 0
+}

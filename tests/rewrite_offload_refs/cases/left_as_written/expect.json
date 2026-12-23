@@ -1,0 +1,18 @@
+{
+ "left_reasons": [
+  "character component",
+  "derived-type value",
+  "scalar component assigned in the loop",
+  "subscript before the last component",
+  "type-bound procedure"
+ ],
+ "not_aliases": [
+  "CS%count",
+  "CS%hit",
+  "CS%name",
+  "CS%eos"
+ ],
+ "rewritten": 4,
+ "strict_exit": 2,
+ "two_versions": 0
+}

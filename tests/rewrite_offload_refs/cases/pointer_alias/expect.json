@@ -1,0 +1,19 @@
+{
+ "aliases": [
+  "CS%c",
+  "CS%h",
+  "CS%w"
+ ],
+ "left_reasons": [
+  "do concurrent limit"
+ ],
+ "must_contain": [
+  "pointer :: CS_h\\(:,:\\)"
+ ],
+ "options": [
+  "--pointer-members=alias"
+ ],
+ "rewritten": 1,
+ "strict_exit": 0,
+ "two_versions": 0
+}

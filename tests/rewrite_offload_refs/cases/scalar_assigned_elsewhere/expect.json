@@ -1,0 +1,8 @@
+{
+ "aliases": ["CS%coef", "CS%w"],
+ "left_reasons": ["scalar component assigned in another offloaded loop", "scalar component assigned in the loop"],
+ "not_aliases": ["CS%total"],
+ "rewritten": 2,
+ "strict_exit": 2,
+ "two_versions": 0
+}

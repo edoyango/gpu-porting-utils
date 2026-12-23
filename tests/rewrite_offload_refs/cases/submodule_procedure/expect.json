@@ -1,0 +1,8 @@
+{
+ "aliases": ["CS%coef", "G%mask", "CS%w", "CS%opt"],
+ "left_reasons": [],
+ "rewritten": 2,
+ "strict_exit": 0,
+ "tests": ["associated(CS)", "allocated(CS%opt)"],
+ "two_versions": 1
+}

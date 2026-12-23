@@ -1,0 +1,18 @@
+{
+ "left_reasons": [],
+ "must_contain": [
+  "members_present = \\.true\\.\\n#ifndef STATIC_MEMORY_\\n +if \\(members_present\\) members_present = allocated\\(CS%eta_cor\\)\\n +if \\(members_present\\) members_present = allocated\\(CS%frhat\\)\\n#endif\\n +if \\(members_present\\) then",
+  "#ifndef STATIC_MEMORY_\\n +if \\(members_present\\) members_present = allocated\\(CS%eta_cor\\)\\n#endif\\n +if \\(members_present\\) members_present = allocated\\(CS%extra\\)\\n"
+ ],
+ "not_contain": [
+  "(?<!STATIC_MEMORY_)\\n +(if \\(members_present\\) )?members_present = allocated\\(CS%eta_cor\\)"
+ ],
+ "rewritten": 0,
+ "strict_exit": 0,
+ "tests": [
+  "allocated(CS%eta_cor)",
+  "allocated(CS%extra)",
+  "allocated(CS%frhat)"
+ ],
+ "two_versions": 2
+}

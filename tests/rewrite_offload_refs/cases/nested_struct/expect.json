@@ -1,0 +1,11 @@
+{
+ "aliases": [
+  "CS%out",
+  "CS%sub%arr",
+  "CS%sub%fac"
+ ],
+ "left_reasons": [],
+ "rewritten": 1,
+ "strict_exit": 0,
+ "two_versions": 0
+}

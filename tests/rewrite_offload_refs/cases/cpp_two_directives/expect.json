@@ -1,0 +1,10 @@
+{
+ "left_reasons": [],
+ "must_contain": [
+  "associate \\(G_m => G%m\\)  ! \\[rewrite_offload_refs\\]\\n#ifdef",
+  "#endif\\n    do i=1,6\\n      a\\(i\\) = G_m\\(i\\)"
+ ],
+ "rewritten": 2,
+ "strict_exit": 0,
+ "two_versions": 0
+}

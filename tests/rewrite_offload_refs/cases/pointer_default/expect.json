@@ -1,0 +1,27 @@
+{
+ "aliases": [
+  "CS%tv%T",
+  "tv%T",
+  "visc%Kv",
+  "visc%Kv_Bu"
+ ],
+ "left_reasons": [
+  "argument of an inquiry function"
+ ],
+ "must_contain": [
+  "associated\\(visc_Kv\\)",
+  "associated\\(visc_Kv_Bu\\)",
+  "tv_T\\(i,j\\) \\* CS_tv_T\\(i,j\\)",
+  "visc_Kv\\(i,j\\) \\* half",
+  "shifted\\(visc, i, j\\) \\+ visc_Kv_Bu"
+ ],
+ "options": [
+  "--guard=assume"
+ ],
+ "rewritten": 4,
+ "strict_exit": 2,
+ "two_versions": 0,
+ "whole": [
+  "visc"
+ ]
+}

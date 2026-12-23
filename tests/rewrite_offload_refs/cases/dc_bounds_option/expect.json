@@ -1,0 +1,12 @@
+{
+ "left_reasons": [],
+ "must_contain": [
+  "j=G_jsc:G_jec"
+ ],
+ "options": [
+  "--dc-bounds"
+ ],
+ "rewritten": 1,
+ "strict_exit": 0,
+ "two_versions": 0
+}

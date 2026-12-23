@@ -1,0 +1,18 @@
+{
+ "aliases": [
+  "CS%a",
+  "CS%h_min"
+ ],
+ "left_reasons": [
+  "scalar component assigned in another offloaded loop",
+  "scalar component assigned in the loop"
+ ],
+ "must_contain": [
+  "call limit\\(CS_a\\(i\\), CS_h_min, b\\(i\\)\\)",
+  "call note\\(b\\(i\\), CS%last\\)",
+  "0\\.5\\*CS%last \\+ CS_a\\(i\\)"
+ ],
+ "rewritten": 2,
+ "strict_exit": 2,
+ "two_versions": 0
+}

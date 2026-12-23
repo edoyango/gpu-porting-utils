@@ -1,0 +1,14 @@
+{
+ "fflags": [
+  "-std=f2023"
+ ],
+ "left_reasons": [
+  "do concurrent limit"
+ ],
+ "must_contain": [
+  "do concurrent \\(j=G%jsc:G%jec, i=G%isc:G%iec, G_mask2dT\\(i,j\\)"
+ ],
+ "rewritten": 2,
+ "strict_exit": 0,
+ "two_versions": 0
+}

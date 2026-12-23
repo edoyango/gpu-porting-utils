@@ -1,0 +1,8 @@
+{
+ "left_reasons": [],
+ "must_contain": ["\\n +! \\[rewrite_offload_refs\\]\\n +do concurrent"],
+ "not_contain": ["(?m)^.{121,}$"],
+ "rewritten": 1,
+ "strict_exit": 0,
+ "two_versions": 0
+}

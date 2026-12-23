@@ -1,0 +1,12 @@
+{
+ "left_reasons": [],
+ "must_contain": [
+  "s1 = 'G%m\\(i\\) ; do concurrent \\(i=1:6\\) !'",
+  "! G%w\\(i\\) inside the loop",
+  "\"50% of G%w &",
+  "&and G%m\""
+ ],
+ "rewritten": 2,
+ "strict_exit": 0,
+ "two_versions": 0
+}

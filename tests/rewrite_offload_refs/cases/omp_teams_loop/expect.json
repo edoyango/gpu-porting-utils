@@ -1,0 +1,10 @@
+{
+ "left_reasons": [],
+ "must_contain": [
+  "do j=G_jsc,G_jec",
+  "do i=G_isc,G_iec"
+ ],
+ "rewritten": 2,
+ "strict_exit": 0,
+ "two_versions": 0
+}

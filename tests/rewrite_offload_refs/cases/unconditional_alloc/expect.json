@@ -1,0 +1,11 @@
+{
+ "aliases": [
+  "CS%opt",
+  "CS%use_opt"
+ ],
+ "left_reasons": [],
+ "rewritten": 1,
+ "strict_exit": 0,
+ "tests": [],
+ "two_versions": 0
+}

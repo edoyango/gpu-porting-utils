@@ -1,0 +1,13 @@
+{
+ "aliases": [
+  "CS%a",
+  "G%idx",
+  "G%k"
+ ],
+ "left_reasons": [
+  "subscript before the last component"
+ ],
+ "rewritten": 1,
+ "strict_exit": 2,
+ "two_versions": 0
+}

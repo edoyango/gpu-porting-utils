@@ -1,0 +1,11 @@
+{
+ "left_reasons": [
+  "alias name already in use"
+ ],
+ "must_contain": [
+  "G_mask2dT_dt => G%mask2dT"
+ ],
+ "rewritten": 1,
+ "strict_exit": 2,
+ "two_versions": 0
+}

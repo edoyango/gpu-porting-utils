@@ -1,0 +1,9 @@
+{
+ "aliases": ["CS%other"],
+ "left_reasons": ["may be absent, and cannot be tested in a static-memory build"],
+ "not_aliases": ["CS%frhat"],
+ "not_contain": ["allocated\\(CS%frhat\\)"],
+ "rewritten": 1,
+ "strict_exit": 2,
+ "two_versions": 0
+}

@@ -1,0 +1,19 @@
+{
+ "aliases": [
+  "CS%c"
+ ],
+ "left_reasons": [
+  "do concurrent limit",
+  "pointer component"
+ ],
+ "not_aliases": [
+  "CS%h",
+  "CS%w"
+ ],
+ "options": [
+  "--pointer-members=leave"
+ ],
+ "rewritten": 1,
+ "strict_exit": 0,
+ "two_versions": 0
+}

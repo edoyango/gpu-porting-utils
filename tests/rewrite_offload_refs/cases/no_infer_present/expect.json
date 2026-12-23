@@ -1,0 +1,12 @@
+{
+ "left_reasons": [],
+ "options": [
+  "--no-infer-present"
+ ],
+ "rewritten": 0,
+ "strict_exit": 0,
+ "tests": [
+  "allocated(CS%opt)"
+ ],
+ "two_versions": 1
+}

@@ -1,0 +1,8 @@
+{
+ "aliases": ["CS%coef", "CS%w"],
+ "left_reasons": ["do concurrent limit"],
+ "rewritten": 3,
+ "strict_exit": 0,
+ "two_versions": 0,
+ "whole": ["CS", "CS"]
+}

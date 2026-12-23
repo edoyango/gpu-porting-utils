@@ -1,0 +1,11 @@
+{
+ "left_reasons": [
+  "pointer component"
+ ],
+ "options": [
+  "--pointer-members=alias"
+ ],
+ "rewritten": 0,
+ "strict_exit": 0,
+ "two_versions": 0
+}

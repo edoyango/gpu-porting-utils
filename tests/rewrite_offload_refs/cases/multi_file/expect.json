@@ -1,0 +1,11 @@
+{
+ "aliases": [
+  "G%area"
+ ],
+ "left_reasons": [
+  "base not declared here"
+ ],
+ "rewritten": 1,
+ "strict_exit": 2,
+ "two_versions": 0
+}

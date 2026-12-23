@@ -1,0 +1,10 @@
+{
+ "left_reasons": [],
+ "must_contain": [
+  "trailing comment: 100% of G%m",
+  "G%w is not meant here"
+ ],
+ "rewritten": 2,
+ "strict_exit": 0,
+ "two_versions": 0
+}

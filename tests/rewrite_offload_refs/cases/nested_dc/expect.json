@@ -1,0 +1,13 @@
+{
+ "left_reasons": [],
+ "must_contain": [
+  "do i=1,G_n",
+  "do concurrent \\(i=1:G_n"
+ ],
+ "not_contain": [
+  "associate[^\\n]*\\n(?:[^\\n]*\\n){1,3}\\s*associate"
+ ],
+ "rewritten": 1,
+ "strict_exit": 0,
+ "two_versions": 0
+}
